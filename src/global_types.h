@@ -42,7 +42,7 @@ typedef unsigned long long ullong;
 typedef unsigned int uint;
 typedef unsigned long ulong;
 
-// If the SR proofs are massive, then `long long`s should be used.
+// If the SR proofs are very large, then `long long`s should be used.
 // But for most purposes, `int`s can be used instead.
 #ifdef LONGTYPE
 typedef llong srid_t;
@@ -52,6 +52,7 @@ typedef ullong usrid_t;
 #define SRID_MAX         LLONG_MAX
 #define SRID_ONE         (1L)
 #define SRID_NEG_ONE     (-1L)
+#define SRID_FMT          "%lld"
 #else
 typedef int srid_t;
 typedef unsigned int usrid_t;
@@ -60,6 +61,7 @@ typedef unsigned int usrid_t;
 #define SRID_MAX         INT_MAX
 #define SRID_ONE         (1)
 #define SRID_NEG_ONE     (-1)
+#define SRID_FMT          "%d"
 #endif
 
 /** Resizes an "allocation size value" when the container gets full. */

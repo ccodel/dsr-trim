@@ -82,13 +82,17 @@ int absintcmp(const void *a, const void *b) {
 }
 
 int llongcmp(const void *a, const void *b) {
-  return (*(llong*)a - *(llong*)b); 
+  llong ia = *(llong*)a;
+  llong ib = *(llong*)b;
+  return (ia > ib) - (ia < ib);
 }
 
 int absllongcmp(const void *a, const void *b) {
   llong ia = *(llong*)a;
   llong ib = *(llong*)b;
-  return (llabs(ia) - llabs(ib)); 
+  llong aa = llabs(ia);
+  llong ab = llabs(ib);
+  return (aa > ab) - (aa < ab);
 }
 
 void init_global_data(void) {

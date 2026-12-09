@@ -329,11 +329,15 @@ static inline int map_lit_under_subst(int lit) {
   }
 }
 
+static inline void err_if_clause_out_of_bounds(srid_t clause, const char *fn) {
+  FATAL_ERR_IF(clause < 0 || clause > formula_size,
+    "%s(): Clause " SRID_FMT " was out of bounds (" SRID_FMT ").",
+    fn, TO_DIMACS_CLAUSE(clause), formula_size);
+}
+
 static inline int is_clause_deleted(srid_t clause_index) {
-  FATAL_ERR_IF(clause_index < 0 || clause_index > formula_size,
-    "is_clause_deleted(): Clause index %lld was out of bounds (%lld).",
-    clause_index, formula_size);
-  return IS_DELETED_CLAUSE(formula[clause_index]);
+  err_if_clause_out_of_bounds(clause_index, "is_clause_deleted");
+  return IS_DELETED_CLAUSE(formula[clause_index]) != 0;
 }
 
 static inline int *get_clause_start_unsafe(srid_t clause_index) {
@@ -341,9 +345,7 @@ static inline int *get_clause_start_unsafe(srid_t clause_index) {
 }
 
 static inline int *get_clause_start(srid_t clause_index) {
-  FATAL_ERR_IF(clause_index < 0 || clause_index > formula_size,
-    "get_clause_start(): Clause %lld was out of bounds (%lld).",
-    TO_DIMACS_CLAUSE(clause_index), formula_size);
+  err_if_clause_out_of_bounds(clause_index, "get_clause_start");
   return lits_db + CLAUSE_IDX(formula[clause_index]);
 }
 
@@ -358,17 +360,12 @@ static inline int *get_clause_end_unsafe(srid_t clause_index) {
 }
 
 static inline int *get_clause_end(srid_t clause_index) {
-  FATAL_ERR_IF(clause_index < 0 || clause_index > formula_size,
-    "get_clause_end(): Clause %lld was out of bounds (%lld).",
-    TO_DIMACS_CLAUSE(clause_index), formula_size);
+  err_if_clause_out_of_bounds(clause_index, "get_clause_end");
   return get_clause_end_unsafe(clause_index);
 }
 
 static inline uint get_clause_size(srid_t clause_index) {
-  FATAL_ERR_IF(clause_index < 0 || clause_index > formula_size,
-    "get_clause_size(): Clause index %lld was out of bounds (%lld).",
-    clause_index, formula_size);
-
+  err_if_clause_out_of_bounds(clause_index, "get_clause_size");
   if (clause_index == formula_size) {
     return (uint) (lits_db_size - CLAUSE_IDX(formula[clause_index]));
   } else {

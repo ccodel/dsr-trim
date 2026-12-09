@@ -87,23 +87,15 @@
 #ifdef LONGTYPE
 // The kind of numeric token we read by default.
 #define READ_CLAUSE_ID      READ_LONG_TOKEN
-
-#define SRID_FORMAT_STR     ("%lld")
-
-// Problem header format string for CNFs.
-#define CNF_HEADER_STR      (" cnf %d %lld\n")
-#define FULL_CNF_HEADER_STR ("p cnf %d %lld\n")
 #else
 // The kind of numeric token we read by default.
 #define READ_CLAUSE_ID(res, f, ptr) \
     READ_INT_TOKEN(res, f, ptr, "Unexpected EOF while parsing a clause ID.")
-
-#define SRID_FORMAT_STR     ("%d")
-
-// Problem header format string for CNFs.
-#define CNF_HEADER_STR      (" cnf %d %d\n")
-#define FULL_CNF_HEADER_STR ("p cnf %d %d\n")
 #endif /* LONGTYPE */
+
+// Problem header format strings for CNFs.
+#define CNF_HEADER_STR      " cnf %d " SRID_FMT "\n"
+#define FULL_CNF_HEADER_STR "p cnf %d " SRID_FMT "\n"
 
 ////////////////////////////////////////////////////////////////////////////////
 
