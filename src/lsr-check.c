@@ -79,7 +79,6 @@
  * @date 2024-01-23
  */
 
-#include <string.h>
 #include <getopt.h>
 
 #include "xio.h"
@@ -193,8 +192,8 @@ static void print_long_help_msg(FILE *f) {
  * @return `SATISFIED_OR_MUL`, `CONTRADICTION`, or the unit literal.
  */
 static int reduce(srid_t clause_index) {
-  FATAL_ERR_IF(is_clause_deleted(clause_index),
-    "[line %lld (id %lld)] Trying to unit propagate on a deleted clause %lld.",
+  FATAL_ERR_IF(is_clause_deleted(clause_index), LINE_AND_ID_FMT
+    "Trying to unit propagate on a deleted clause " SRID_FMT ".",
     TO_DIMACS_CLAUSE(current_line), LINE_ID_FROM_LINE_NUM(current_line),
     TO_DIMACS_CLAUSE(clause_index));
 
@@ -268,7 +267,7 @@ static int unit_prop(srid_t **hint_ptr, srid_t *hints_end, ullong gen) {
 
 // Returns `1` if the expected number of RAT clauses was checked, 0 otherwise.
 static int check_only_hints(srid_t *hints_iter, srid_t *hints_end, int pivot) {
-  log_msg(VL_VERBOSE, "[line %lld | id %lld] Checking only the RAT hints",
+  logv(LINE_AND_ID_FMT "Checking only the RAT hints",
     get_line_id_for_line_num(current_line),
     LINE_ID_FROM_LINE_NUM(current_line));
 
@@ -283,8 +282,8 @@ static int check_only_hints(srid_t *hints_iter, srid_t *hints_end, int pivot) {
     switch (reduce_clause_under_pivot(c, pivot)) {
       case NOT_REDUCED:
       case SATISFIED_OR_MUL:
-        log_fatal_err("[line %lld | id %lld] "
-          "Purported RAT clause %lld is not RAT",
+        log_fatal_err(LINE_AND_ID_FMT
+          "Purported RAT clause " SRID_FMT " is not RAT",
           get_line_id_for_line_num(current_line),
           LINE_ID_FROM_LINE_NUM(current_line),
           TO_DIMACS_CLAUSE(c));
@@ -304,14 +303,14 @@ static int check_only_hints(srid_t *hints_iter, srid_t *hints_end, int pivot) {
         alpha_generation += GEN_INC;
         break;
       case CONTRADICTION:
-        log_fatal_err("[line %lld | id %lld] "
-          "Reduced clause %lld claims contradiction.",
+        log_fatal_err(LINE_AND_ID_FMT
+          "Reduced clause " SRID_FMT " claims contradiction.",
           get_line_id_for_line_num(current_line),
           LINE_ID_FROM_LINE_NUM(current_line),
           TO_DIMACS_CLAUSE(c));
       default: 
-        log_fatal_err("[line %lld | id %lld] "
-          "Clause %lld corrupted reduction value %d.",
+        log_fatal_err(LINE_AND_ID_FMT
+          "Clause " SRID_FMT " corrupted reduction value %d.",
           get_line_id_for_line_num(current_line),
           LINE_ID_FROM_LINE_NUM(current_line),
           TO_DIMACS_CLAUSE(c),
@@ -325,7 +324,7 @@ static int check_only_hints(srid_t *hints_iter, srid_t *hints_end, int pivot) {
 // Checks only the RAT/PR/SR hints mentioned. Must call `assume_subst()` before.
 // Returns `1` if the expected number of RAT clauses was checked, 0 otherwise.
 static int check_only_hints2(srid_t *hints_iter, srid_t *hints_end) {
-  log_msg(VL_VERBOSE, "[line %lld | id %lld] Checking only negative hints",
+  logv(LINE_AND_ID_FMT "Checking only negative hints",
     get_line_id_for_line_num(current_line),
     LINE_ID_FROM_LINE_NUM(current_line));
 
@@ -342,8 +341,8 @@ static int check_only_hints2(srid_t *hints_iter, srid_t *hints_end) {
 
     switch (reduce_clause_under_subst_with_occs(c, &occs)) {
       case NOT_REDUCED:
-        log_fatal_err("[line %lld | id %lld] "
-          "Purported RAT clause %lld is not RAT/PR/SR",
+        log_fatal_err(LINE_AND_ID_FMT
+          "Purported RAT clause " SRID_FMT " is not RAT/PR/SR",
           get_line_id_for_line_num(current_line),
           LINE_ID_FROM_LINE_NUM(current_line),
           TO_DIMACS_CLAUSE(c));
@@ -367,14 +366,14 @@ static int check_only_hints2(srid_t *hints_iter, srid_t *hints_end) {
         alpha_generation += GEN_INC;
         break;
       case CONTRADICTION:
-        log_fatal_err("[line %lld | id %lld] "
-          "Reduced clause %lld claims contradiction.",
+        log_fatal_err(LINE_AND_ID_FMT
+          "Reduced clause " SRID_FMT " claims contradiction.",
           get_line_id_for_line_num(current_line),
           LINE_ID_FROM_LINE_NUM(current_line),
           TO_DIMACS_CLAUSE(c));
       default: 
-        log_fatal_err("[line %lld | id %lld] "
-          "Clause %lld corrupted reduction value %d.",
+        log_fatal_err(LINE_AND_ID_FMT
+          "Clause " SRID_FMT " corrupted reduction value %d.",
           get_line_id_for_line_num(current_line),
           LINE_ID_FROM_LINE_NUM(current_line),
           TO_DIMACS_CLAUSE(c),
@@ -444,12 +443,17 @@ static void check_SR_clause(srid_t i, srid_t **iter_ptr,
       alpha_generation += GEN_INC; // Clear the RAT UP units
       break;
     case CONTRADICTION:
-      log_fatal_err("[line %lld] Reduced clause %lld claims contradiction.",
-        TO_DIMACS_LINE(current_line), TO_DIMACS_CLAUSE(i));
+      log_fatal_err(LINE_AND_ID_FMT " "
+        "Reduced clause " SRID_FMT " claims contradiction.",
+        get_line_id_for_line_num(current_line),
+        LINE_ID_FROM_LINE_NUM(current_line),
+        TO_DIMACS_CLAUSE(i));
     default:
-      log_fatal_err("[line %lld] Clause %lld corrupted reduction value %d.",
-        TO_DIMACS_LINE(current_line), TO_DIMACS_CLAUSE(i),
-        reduce_clause_under_subst(i)); 
+      log_fatal_err(LINE_AND_ID_FMT " "
+        "Clause " SRID_FMT " corrupted reduction value %d.",
+        get_line_id_for_line_num(current_line),
+        LINE_ID_FROM_LINE_NUM(current_line),
+        TO_DIMACS_CLAUSE(i), reduce_clause_under_subst(i)); 
   }
 
   *iter_ptr = hints_iter;
@@ -494,10 +498,10 @@ static void check_line(void) {
 
   // Double-check that the proposed clause is not the empty clause
   // (The empty clause cannot have a witness, and must have a UP contradiction)
-  FATAL_ERR_IF(new_clause_size == 0,
-    "[line %lld | id %lld] No UP contradiction for the empty clause.",
-      get_line_id_for_line_num(current_line),
-      LINE_ID_FROM_LINE_NUM(current_line));
+  FATAL_ERR_IF(new_clause_size == 0, LINE_AND_ID_FMT
+    "No UP contradiction for the empty clause.",
+    get_line_id_for_line_num(current_line),
+    LINE_ID_FROM_LINE_NUM(current_line));
 
   // Next, we try to validate the line by checking only the hints mentioned.
   // If all reduced clauses are mentioned in a hint, then all remaining clauses
@@ -527,7 +531,7 @@ static void check_line(void) {
   get_fl_clause_for_subst(current_line, &lit_occ, &check_range);
   alpha_generation = orig_gen;
 
-  logv("[line %lld | id %lld] Checking clauses %lld to %lld", 
+  logv(LINE_AND_ID_FMT "Checking clauses " SRID_FMT " to " SRID_FMT, 
       get_line_id_for_line_num(current_line),
       LINE_ID_FROM_LINE_NUM(current_line),
       TO_DIMACS_CLAUSE(check_range.first_clause),
@@ -546,7 +550,8 @@ static void check_line(void) {
   // Crucially, the witness must reduce the clause in some way.
   // If no error is thrown, do an SR check like normal.
   FATAL_ERR_IF(reduce_clause_under_subst(candidate_clause_id) == NOT_REDUCED,
-    "[line %lld | id %lld] Candidate clause %lld is not reduced under the substitution.",
+    LINE_AND_ID_FMT
+    "Candidate clause " SRID_FMT " is not reduced under the substitution.",
     get_line_id_for_line_num(current_line),
     LINE_ID_FROM_LINE_NUM(current_line),
     TO_DIMACS_CLAUSE(candidate_clause_id));

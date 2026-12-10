@@ -218,7 +218,7 @@ void write_clause_id(FILE *f, srid_t clause_id) {
   if (write_binary) {
     write_clause_id_binary(f, clause_id);
   } else {
-    fprintf(f, SRID_FORMAT_STR, clause_id);
+    fprintf(f, SRID_FMT, clause_id);
     putc_unlocked(' ', f);
   }
 }

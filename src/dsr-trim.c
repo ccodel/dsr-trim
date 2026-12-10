@@ -629,8 +629,9 @@ static int adjust_clause_lui(srid_t clause_id) {
 
   if (IS_USER_DEL_LUI(lui)) {
     FATAL_ERR_IF(current_line > LUI_FROM_USER_DEL_LUI(lui),
-      "[line %lld] Clause %lld was used in UP after being deleted on line %lld",
-      current_line, TO_DIMACS_CLAUSE(clause_id), LUI_FROM_USER_DEL_LUI(lui));
+      LINE_FMT "UP clause " SRID_FMT " deleted on line " SRID_FMT,
+      TO_DIMACS_LINE(current_line),
+      TO_DIMACS_CLAUSE(clause_id), LUI_FROM_USER_DEL_LUI(lui));
   }
 
   if (IS_UNUSED_LUI(lui)) {
@@ -741,19 +742,19 @@ static inline srid_t get_unit_clause_for_lit(int lit) {
 ////////////////////////////////////////////////////////////////////////////////
 
 static void dbg_print_last_used_ids(void) {
-  for (int i = 0; i < formula_size; i++) {
+  for (srid_t i = 0; i < formula_size; i++) {
     if (i % 5 == 4) {
-      log_raw(VL_NORMAL, "[%d] ", TO_DIMACS_CLAUSE(i));
+      logc_raw("[" SRID_FMT "] ", TO_DIMACS_CLAUSE(i));
     }
     if (IS_USER_DEL_LUI(clauses_lui[i])) {
-      log_raw(VL_NORMAL, "d%d ", LUI_FROM_USER_DEL_LUI(clauses_lui[i]));
+      logc_raw("d" SRID_FMT " ", LUI_FROM_USER_DEL_LUI(clauses_lui[i]));
     } else if (clauses_lui[i] == -1) {
-      log_raw(VL_NORMAL, "-1 ");
+      logc_raw("-1 ");
     } else {
-      log_raw(VL_NORMAL, "%d ", CLAUSE_ID_FROM_LINE_NUM(clauses_lui[i]));
+      logc_raw(SRID_FMT " ", CLAUSE_ID_FROM_LINE_NUM(clauses_lui[i]));
     }
   }
-  log_raw(VL_NORMAL, "\n");
+  logc_raw("\n");
 }
 
 static void dbg_print_up_reasons(void) {
@@ -761,9 +762,11 @@ static void dbg_print_up_reasons(void) {
     if (is_var_assumed_only_for_up(v)) {
       logc_raw("[%d]a", v + 1);
     } else if (is_var_assumed_and_set_due_to_up(v)) {
-      logc_raw("[%d]a%d ", v + 1, TO_DIMACS_CLAUSE(get_unit_clause_for_var(v)));
+      logc_raw("[%d]a" SRID_FMT " ", v + 1,
+        TO_DIMACS_CLAUSE(get_unit_clause_for_var(v)));
     } else if (is_var_set_due_to_up(v)) {
-      logc_raw("[%d]%d ", v + 1, TO_DIMACS_CLAUSE(get_unit_clause_for_var(v)));
+      logc_raw("[%d]" SRID_FMT " ", v + 1,
+        TO_DIMACS_CLAUSE(get_unit_clause_for_var(v)));
     }
   }
   logc_raw("\n");
@@ -906,12 +909,12 @@ static void print_wps(void) {
     srid_t *wp_list = wps[i];
     int wp_size = wp_sizes[i];
     if (wp_size == 0) continue;
-    log_raw(VL_NORMAL, "[%d] ", TO_DIMACS_LIT(i));
+    logc_raw("[%d] ", TO_DIMACS_LIT(i));
     for (int j = 0; j < wp_size; j++) {
-      log_raw(VL_NORMAL, "%d ", TO_DIMACS_CLAUSE(wp_list[j]));
+      logc_raw(SRID_FMT " ", TO_DIMACS_CLAUSE(wp_list[j]));
     }
   }
-  log_raw(VL_NORMAL, "\n");
+  logc_raw("\n");
 }
 
 static void print_nrhs(void) {
@@ -923,15 +926,15 @@ static void print_nrhs(void) {
 
   if (sum == 0) return;
 
-  log_raw(VL_NORMAL, "Num RAT hints: ");
+  logc_raw("Num RAT hints: ");
 
   for (srid_t i = 0; i < size; i++) {
     if (i % 5 == 4) {
-      log_raw(VL_NORMAL, "[%lld] ", i + 1);
+      logc_raw("[" SRID_FMT "] ", i + 1);
     }
-    log_raw(VL_NORMAL, "%lld ", get_num_RAT_clauses(i));
+    logc_raw(SRID_FMT " ", get_num_RAT_clauses(i));
   }
-  log_raw(VL_NORMAL, "\n\n");
+  logc_raw("\n\n");
 }
 
 static void print_active_formula(void) {
@@ -952,10 +955,10 @@ static void print_assignment(void) {
     int nlit = NEGATE_LIT(lit);
     switch (peval_lit_under_alpha(lit)) {
       case TT:
-        logc_raw("%d (%lld) ", TO_DIMACS_LIT(lit), get_unit_clause_for_lit(lit));
+        logc_raw("%d (" SRID_FMT ") ", TO_DIMACS_LIT(lit), get_unit_clause_for_lit(lit));
         break;
       case FF:
-        logc_raw("%d (%lld) ", TO_DIMACS_LIT(nlit), get_unit_clause_for_lit(lit));
+        logc_raw("%d (" SRID_FMT ") ", TO_DIMACS_LIT(nlit), get_unit_clause_for_lit(lit));
         break;
       default: break;
     }
@@ -967,18 +970,18 @@ static void dbg_print_unit_literals(void) {
   logc("Unit literals (total %d):", units_size);
   for (int i = 0; i < units_size; i++) {
     int lit = unit_literals[i];
-    log_raw(VL_NORMAL, "c [idx %d] %d   ", i, TO_DIMACS_LIT(lit));
+    logc_raw("c [idx %d] %d   ", i, TO_DIMACS_LIT(lit));
 
     if (is_lit_assumed_only_for_up(lit)) {
-      log_raw(VL_NORMAL, "negated from candidate or RAT clause\n");
+      logc_raw("negated from candidate or RAT clause\n");
     } else if (is_lit_assumed_and_set_due_to_up(lit)) {
       srid_t clause = get_unit_clause_for_lit(lit);
-      log_raw(VL_NORMAL, "negated and derived from clause %lld: ",
+      logc_raw("negated and derived from clause " SRID_FMT ": ",
         TO_DIMACS_CLAUSE(clause));
       dbg_print_clause(clause);
     } else {
       srid_t clause = get_unit_clause_for_lit(lit);
-      log_raw(VL_NORMAL, " due to clause: ");
+      logc_raw(" due to clause: ");
       dbg_print_clause(clause);
     }
   }
@@ -1226,23 +1229,23 @@ static void print_hints(srid_t line_num) {
 }
 
 static void dbg_print_hints(srid_t line_num) {
-  log_raw(VL_NORMAL, "[line %lld] Hints: ", TO_DIMACS_LINE(line_num));
+  logc_raw(LINE_FMT "Hints: ", TO_DIMACS_LINE(line_num));
 
   srid_t *hints_iter = get_UP_hints_start(line_num);
   srid_t *hints_end = get_UP_hints_end(line_num);
   for (; hints_iter < hints_end; hints_iter++) {
     srid_t hint = *hints_iter; // Hints are already in DIMACS format
-    log_raw(VL_NORMAL, "%d ", hint);
+    logc_raw(SRID_FMT " ", hint);
   }
 
   hints_iter = get_RAT_hints_start(line_num);
   hints_end = get_RAT_hints_end(line_num);
   for (; hints_iter < hints_end; hints_iter++) {
     srid_t rat_hint = *hints_iter; // Hints are already in DIMACS format
-    log_raw(VL_NORMAL, "%d ", rat_hint);
+    logc_raw(SRID_FMT " ", rat_hint);
   }
 
-  log_raw(VL_NORMAL, "\n");
+  logc_raw("\n");
 }
 
 /**
@@ -1339,7 +1342,7 @@ static void print_unsat_core_if_requested(void) {
     }
   }
 
-  logc("%lld of %lld clauses in UNSAT core",
+  logc(SRID_FMT " of " SRID_FMT " clauses in UNSAT core",
       num_unsat_core_clauses, num_cnf_clauses);
 
   // Only print the UNSAT core if the user provided a file path
@@ -1543,7 +1546,7 @@ static int delete_parsed_clause(void) {
   if (clause_match == -1) {
     logc_raw("The clause requested to be deleted: ");
     dbg_print_clause(formula_size);
-    log_fatal_err("[line %lld] No matching clause found for deletion.",
+    log_fatal_err(LINE_FMT "No matching clause found for deletion.",
       TO_DIMACS_LINE(current_line));
   }
 
@@ -1637,7 +1640,7 @@ static void add_formula_clause_to_ht(srid_t clause_index) {
   if (clause_match == -1) {
     add_hashed_clause_to_ht(clause_index, hash);
   } else {
-    logv("[line %lld] Formula clause %lld is a duplicate of clause %lld.",
+    logv(LINE_FMT "Clause " SRID_FMT " is a duplicate of clause " SRID_FMT ".",
       TO_DIMACS_LINE(current_line),
       TO_DIMACS_CLAUSE(clause_index),
       TO_DIMACS_CLAUSE(clause_match));
@@ -1778,10 +1781,12 @@ static void parse_entire_dsr_file(void) {
   ht_free(&clause_mults_ht);
 
   if (parsed_empty_clause) {
-    logc("Parsed the empty clause after %lld proof lines (%lld additions).",
+    logc("Parsed the empty clause after " SRID_FMT " proof lines "
+      "(" SRID_FMT " additions).",
       num_parsed_lines, num_parsed_add_lines);
   } else {
-    logc("Parsed %lld proof lines (%lld additions), but not the empty clause.",
+    logc("Parsed " SRID_FMT " proof lines (" SRID_FMT " additions), "
+      "but not the empty clause.",
       num_parsed_lines, num_parsed_add_lines);
   }
 }
@@ -1952,7 +1957,8 @@ static void minimize_RAT_hints(void) {
         (int) ((hints_iter - hints_start) - 1));
       SKIP_REMAINING_UP_HINTS(hints_iter, hints_end);
     } else {
-      log_fatal_err("[line %lld] RAT clause %lld was deleted before UP hint.",
+      log_fatal_err(LINE_FMT
+        "RAT clause " SRID_FMT " was deleted before UP hint.",
         TO_DIMACS_LINE(current_line), TO_DIMACS_CLAUSE(RAT_clause));
     }
   }
@@ -2428,7 +2434,7 @@ static int minimize_witness(void) {
        */
       if (VAR_FROM_LIT(lit) == VAR_FROM_LIT(pivot) && lit_subst != UNASSIGNED) {
         if ((lit_subst ^ IS_NEG_LIT(pivot)) == FF) {
-          logv("[line %lld] We must find a new pivot: %d",
+          logv(LINE_FMT "We must find a new pivot: %d",
             TO_DIMACS_LINE(current_line), TO_DIMACS_LIT(pivot));
           must_find_new_pivot = 1;
           // We *do* keep this "redundant" literal (TODO document why later)
@@ -2440,7 +2446,7 @@ static int minimize_witness(void) {
     // TODO: Brittle negation, based on hard-coded values of peval_t.
     if (lit_alpha != UNASSIGNED) {
       if (lit_alpha == lit_subst) {
-        logv("[line %lld] Redundant witness literal %d (idx %d)",
+        logv(LINE_FMT "Redundant witness literal %d (idx %d)",
           TO_DIMACS_LINE(current_line), TO_DIMACS_LIT(lit),
           (int) (witness_iter - get_witness_start(current_line)));
         keep_lit = 0;
@@ -2664,7 +2670,7 @@ static void set_unit_clause(int lit, srid_t clause, ullong gen) {
  */
 static void restore_true_unit_clause(int lit, srid_t clause_id) {
   FATAL_ERR_IF(get_clause_size(clause_id) != 1,
-    "Clause %lld is not a unit clause", TO_DIMACS_CLAUSE(clause_id));
+    "Clause " SRID_FMT " is not a unit clause", TO_DIMACS_CLAUSE(clause_id));
 
   switch (peval_lit_under_alpha(lit)) {
     case TT:
@@ -2672,7 +2678,7 @@ static void restore_true_unit_clause(int lit, srid_t clause_id) {
       break;
     case FF:
       // We should have derived contradiction earlier
-      log_fatal_err("[line %lld] Restored unit clause %lld is falsified.",
+      log_fatal_err(LINE_FMT "Restored unit clause " SRID_FMT " is falsified.",
         TO_DIMACS_LINE(current_line), TO_DIMACS_CLAUSE(clause_id));
       break;
     default:
@@ -2696,7 +2702,7 @@ static void add_wp_for_lit(int lit, srid_t clause) {
   // TODO: Error checking, see if wp is already in the list
   /*for (int i = 0; i < wp_sizes[lit]; i++) {
     if (wps[lit][i] == clause) {
-      log_fatal_err("Clause %lld already has a watch pointer for literal %d",
+      log_fatal_err("Clause " SRID_FMT " already has a watch pointer for literal %d",
         TO_DIMACS_CLAUSE(clause), TO_DIMACS_LIT(lit));
     }
   }*/
@@ -2734,7 +2740,8 @@ static void remove_wp_for_lit(int lit, srid_t clause) {
     dbg_print_clause(clause);
   }
 
-  log_fatal_err("[line %lld] Clause %lld not in watch pointers for literal %d",
+  log_fatal_err(LINE_FMT "Clause " SRID_FMT
+    " not in watch pointers for literal %d",
     TO_DIMACS_LINE(current_line), TO_DIMACS_CLAUSE(clause), TO_DIMACS_LIT(lit));
 }
 
@@ -3069,7 +3076,7 @@ static void add_wps_and_perform_up(srid_t clause_index, ullong gen) {
   int clause_size = (int) get_clause_size(clause_index);
 
   FATAL_ERR_IF(clause_size == 0,
-    "[line %lld] Cannot add wps and UP on the empty clause, %lld",
+    LINE_FMT "Cannot add wps and UP on the empty clause, " SRID_FMT,
     TO_DIMACS_LINE(current_line), TO_DIMACS_CLAUSE(clause_index));
 
   // If the clause is unit, set it to be true, do UP later
@@ -3335,7 +3342,7 @@ static int assume_RAT_clause_under_subst(srid_t clause_index) {
     switch (mapped_lit) {
       case SUBST_FF: break; // Ignore the literal
       case SUBST_TT:
-        log_fatal_err("[line %lld] RAT clause %lld cannot eval to SUBST_TT",
+        log_fatal_err(LINE_FMT "RAT clause " SRID_FMT " evaled to SUBST_TT",
             TO_DIMACS_LINE(current_line), TO_DIMACS_CLAUSE(clause_index));
         break;
       default:;
@@ -3488,7 +3495,7 @@ static void get_min_max_clause_to_check(fl_clause_t *fl) {
 }
 
 static void emit_RAT_UP_failure_error(srid_t clause_index) {
-  log_err("[line %lld] No UP contradiction for RAT clause %lld.",
+  log_err(LINE_FMT "No UP contradiction for RAT clause " SRID_FMT ".",
     TO_DIMACS_LINE(current_line), TO_DIMACS_CLAUSE(clause_index));
 
   // Print tons of information if verbosity is high enough
@@ -3553,15 +3560,15 @@ static void check_reduced_clause(srid_t clause_index) {
     case CONTRADICTION:
       // Emit additional information if the clause is a true unit
       if (ignore_unit_deletions && get_clause_size(clause_index) == 1) {
-        log_err_raw("c [line %lld]"
-          " Clause %lld is unit, and the witness sets it to false.\n"
+        log_err_raw("c " LINE_FMT
+          " Clause " SRID_FMT " is unit, and the witness sets it to false.\n"
           "c Perhaps the proof tries to delete it prior to this point?\n"
           "c By default, deletions of unit clauses are ignored.\n"
           "c Try re-running dsr-trim with the `--delete-units` option.\n",
           TO_DIMACS_LINE(current_line), TO_DIMACS_CLAUSE(clause_index));
       }
 
-      log_fatal_err("[line %lld] Reduced clause %lld claims contradiction.",
+      log_fatal_err(LINE_FMT "Reduced clause " SRID_FMT " claims contradiction.",
         TO_DIMACS_LINE(current_line), TO_DIMACS_CLAUSE(clause_index));
     default: // case REDUCED
       add_RAT_clause_hint(clause_index);
@@ -3618,7 +3625,7 @@ static void check_dsr_line(void) {
 
   // Since we didn't derive UP contradiction, the clause should be nonempty
   FATAL_ERR_IF(new_clause_size == 0, "Didn't UP refute the empty clause.");
-  FATAL_ERR_IF(rup_additions_only, "[line %lld] Clause %lld is not RUP,"
+  FATAL_ERR_IF(rup_additions_only, LINE_FMT "Clause " SRID_FMT " is not RUP,"
     " but `-U` (i.e., RUP additions only) was specified.",
     TO_DIMACS_LINE(current_line), TO_DIMACS_CLAUSE(cc_index));
 
@@ -3687,7 +3694,7 @@ static void check_dsr_line(void) {
     the candidate is NOT derivable by RUP, we must throw an error.
   */
   FATAL_ERR_IF(reduce_clause_under_subst(cc_index) == NOT_REDUCED,
-    "[line %lld] Candidate clause %lld is not reduced by the substitution.",
+    LINE_FMT "Candidate clause " SRID_FMT " is not reduced by the substitution.",
     TO_DIMACS_LINE(current_line), TO_DIMACS_CLAUSE(cc_index));
   check_reduced_clause(cc_index);
 
@@ -3723,7 +3730,7 @@ static void remove_wps_from_user_deleted_clauses(srid_t clause_id) {
     if (is_a_derived_unit
         && (ignore_implied_unit_deletions
           || (ignore_unit_deletions && clause_size == 1))) {
-      logv("[line %lld] Ignoring deletion of (implied) unit clause %lld.",
+      logv(LINE_FMT "Ignoring deletion of (implied) unit clause " SRID_FMT ".",
         TO_DIMACS_LINE(line), TO_DIMACS_CLAUSE(del_id));
       clauses_lui[del_id] = -1;
       continue;
@@ -3831,7 +3838,7 @@ static void add_wps_and_up_initial_clauses(void) {
   if (!parsed_empty_clause) {
     logc("No empty clause detected. Attempting to derive it now.");
   } else {
-    logc("Empty clause detected on proof line %lld.", num_parsed_lines);
+    logc("Empty clause detected on proof line " SRID_FMT ".", num_parsed_lines);
   }
 
   // TODO: Encapsulate better
@@ -3879,10 +3886,10 @@ static void add_wps_and_up_initial_clauses(void) {
 
   logc_raw("c The empty clause was derived ");
   if (c < num_cnf_clauses) {
-    logc_raw("by unit propagation on the CNF alone, after clause %lld.\n",
+    logc_raw("by unit propagation on the CNF alone, after clause " SRID_FMT ".\n",
         TO_DIMACS_CLAUSE(c)); 
   } else {
-    logc_raw("after adding clause %lld (add'n line %lld).\n",
+    logc_raw("after adding clause " SRID_FMT " (add'n line " SRID_FMT ").\n",
         TO_DIMACS_CLAUSE(c), TO_DIMACS_LINE(LINE_NUM_FROM_CLAUSE_ID(c)));
   }
 

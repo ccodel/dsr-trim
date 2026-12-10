@@ -141,7 +141,7 @@ static void prepare_deletions_for_next_deletion_line(void) {
  * @param clause_id The clause to be deleted, in 1-indexed (DIMACS) form.
  */
 static void store_deletion(srid_t clause_id) {
-  FATAL_ERR_IF(clause_id < 0, "Deletion ID %lld was negative.", clause_id);
+  FATAL_ERR_IF(clause_id <= 0, "Bad deletion ID: " SRID_FMT, clause_id);
   clause_id = FROM_DIMACS_CLAUSE(clause_id);
   ra_insert_srid_elt(&deletions, clause_id); 
 }
@@ -172,7 +172,7 @@ static void insert_hint(srid_t clause_id) {
   FATAL_ERR_IF(is_clause_deleted(FROM_DIMACS_CLAUSE(id))
       || id > current_line_id
       || (clause_id == current_line_id),
-     "[line %lld | id %lld] Clause hint %lld is out of bounds or is deleted.",
+     LINE_AND_ID_FMT "Clause hint " SRID_FMT " is out of bounds or is deleted.",
     num_parsed_lines, current_line_id, clause_id);   
 
   ra_insert_srid_elt(&hints, clause_id);
@@ -186,12 +186,12 @@ static void insert_hint(srid_t clause_id) {
 void dbg_print_lsr_hints(void) {
   srid_t *hints_iter = get_hints_start();
   srid_t *hints_end = get_hints_end();
-  log_raw(VL_NORMAL, "c Hints for line %lld: ", TO_DIMACS_LINE(current_line));
+  logc_raw("c Hints for line " SRID_FMT ": ", TO_DIMACS_LINE(current_line));
   for (; hints_iter < hints_end; hints_iter++) {
     srid_t hint = *hints_iter;
-    log_raw(VL_NORMAL, "%lld ", hint);
+    logc_raw(SRID_FMT " ", hint);
   }
-  log_raw(VL_NORMAL, "0\n");
+  logc_raw("0\n");
 }
 
 /**
@@ -299,7 +299,7 @@ line_type_t parse_lsr_line(void) {
     case DELETION_LINE:
       // Ensure that the line ID is (non-strictly) monotonically increasing
       FATAL_ERR_IF(line_id < max_line_id,
-        "Deletion line ID (%lld) decreases.", line_id);
+        "Deletion line ID (" SRID_FMT ") decreases.", line_id);
       max_line_id = line_id;
 
       // We "1-index" deletion lines to account for a starting deletion line
@@ -321,7 +321,7 @@ line_type_t parse_lsr_line(void) {
     case ADDITION_LINE:
       // Check that the line id is strictly monotonically increasing
       FATAL_ERR_IF(line_id <= max_line_id,
-        "Addition line ID (%lld) doesn't increase.", line_id);
+        "Addition line ID (" SRID_FMT ") doesn't increase.", line_id);
       max_line_id = line_id;
       store_line_num(num_parsed_lines);
 
@@ -382,9 +382,10 @@ void parse_entire_lsr_file(void) {
   ra_commit_range(&deletions);
   
   if (detected_empty_clause) {
-    logc("Detected the empty clause on line %lld.", current_line + 1);
+    logc("Detected the empty clause on line " SRID_FMT ".",
+        TO_DIMACS_LINE(current_line));
   }
 
-  logc("Parsed %lld proof lines.", current_line + 1);
+  logc("Parsed " SRID_FMT " proof lines.", TO_DIMACS_LINE(current_line));
   timer_print_elapsed(&timer, TIMER_LOCAL, "Parsing the LSR proof");
 }

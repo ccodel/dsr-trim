@@ -222,7 +222,8 @@ static void compress_lsr_proof(void) {
   srid_t token, line_id;
   while (has_another_line(input_file)) {
     int line_type = read_lsr_line_start(input_file, &line_id);
-    FATAL_ERR_IF(line_id <= 0, "Line id (%lld) was non-positive.", line_id);
+    FATAL_ERR_IF(line_id <= 0,
+        "Line ID " SRID_FMT " was not positive.", line_id);
 
     int zeros_left;
     if (line_type == ADDITION_LINE) {

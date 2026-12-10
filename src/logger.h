@@ -9,6 +9,14 @@
 #ifndef _LOGGER_H_
 #define _LOGGER_H_
 
+// Lets the compiler check `printf`-style format strings against their args.
+#if defined(__GNUC__) || defined(__clang__)
+#define PRINTF_LIKE(fmt_idx, args_idx) \
+  __attribute__((format(printf, fmt_idx, args_idx)))
+#else
+#define PRINTF_LIKE(fmt_idx, args_idx)
+#endif
+
 #define FATAL_ERR_IF(cond, ...) do { \
   if (cond) { \
     log_fatal_err(__VA_ARGS__); \
@@ -37,26 +45,26 @@ extern vlevel_t err_verbosity_level;
 
 // Logs a message to `stdout` if the provided `level` is `<= verbosity_level`.
 // Does not begin with a `"c "` or end with a newline `'\n'`.
-void log_raw(vlevel_t level, const char *format, ...);
+void log_raw(vlevel_t level, const char *format, ...) PRINTF_LIKE(2, 3);
 
 // Logs a message to `stdout` if the provided `level` is `<= verbosity_level`.
 // Begins the message with `"c "` and ends it with a newline `'\n'`.
-void log_msg(vlevel_t level, const char *format, ...);
+void log_msg(vlevel_t level, const char *format, ...) PRINTF_LIKE(2, 3);
 
-void logc(const char *format, ...);     // Alias for `log_msg(VL_NORMAL, ...)`.
-void logc_raw(const char *format, ...); // Alias for `log_raw(VL_NORMAL, ...)`.
-void logv(const char *format, ...);     // Alias for `log_msg(VL_VERBOSE, ...)`.
-void logv_raw(const char *format, ...); // Alias for `log_raw(VL_VERBOSE, ...)`.
+void logc(const char *format, ...) PRINTF_LIKE(1, 2);     // Alias for `log_msg(VL_NORMAL, ...)`.
+void logc_raw(const char *format, ...) PRINTF_LIKE(1, 2); // Alias for `log_raw(VL_NORMAL, ...)`.
+void logv(const char *format, ...) PRINTF_LIKE(1, 2);     // Alias for `log_msg(VL_VERBOSE, ...)`.
+void logv_raw(const char *format, ...) PRINTF_LIKE(1, 2); // Alias for `log_raw(VL_VERBOSE, ...)`.
 
 // Logs a message to `stderr`.
 // Begins the message with `"Error: "` and end the message with a newline `'\n'`.
-void log_err(const char *format, ...);
+void log_err(const char *format, ...) PRINTF_LIKE(1, 2);
 
 // Logs a message to `stderr`.
 // Does not begin with a `"c "` or end with a newline `'\n'`.
-void log_err_raw(const char *format, ...);
+void log_err_raw(const char *format, ...) PRINTF_LIKE(1, 2);
 
 // Logs a fatal error (along with a newline `'\n'`) and exits.
-void log_fatal_err(const char *format, ...);
+void log_fatal_err(const char *format, ...) PRINTF_LIKE(1, 2);
 
 #endif /* _LOGGER_H_ */

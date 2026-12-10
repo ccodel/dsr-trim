@@ -6,10 +6,8 @@
  * @date 2024-02-11
  */
 
-#include <stdlib.h>
 #include <stdio.h>
 
-#include "xmalloc.h"
 #include "global_data.h"
 #include "global_parsing.h"
 #include "cnf_parser.h"
@@ -96,7 +94,8 @@ void parse_cnf(FILE *f, int delete_tautologies) {
   FATAL_ERR_IF(num_cnf_vars < 0,
     "The number of vars in the header (%d) was negative.", num_cnf_vars);
   FATAL_ERR_IF(num_cnf_clauses <= 0,
-    "The number of clauses in the header (%d) was not positive.", num_cnf_clauses);
+    "The number of clauses in the header (" SRID_FMT ") was not positive.",
+    num_cnf_clauses);
 
   // Formula parsing requires that newlines are left unconsumed until
   // the next call to `parse_formula_lit()`. This allows the parser 
@@ -111,13 +110,13 @@ void parse_cnf(FILE *f, int delete_tautologies) {
   while (formula_size < num_cnf_clauses) {
     int is_tautology = parse_clause(f);
     if (new_clause_size == 0) {
-      logc("The empty clause was found at clause %lld in the CNF.",
+      logc("The empty clause was found at clause " SRID_FMT " in the CNF.",
           TO_DIMACS_CLAUSE(formula_size));
       derived_empty_clause = 1;
       commit_clause();
       break;
     } else if (is_tautology && delete_tautologies) {
-      logc("Tautology in clause %lld detected, deleting...",
+      logc("Tautology in clause " SRID_FMT " detected, deleting...",
           TO_DIMACS_CLAUSE(formula_size));
       commit_and_delete_clause();
     } else {
@@ -127,6 +126,6 @@ void parse_cnf(FILE *f, int delete_tautologies) {
 
   fclose(f);
 
-  logc("The CNF formula has %lld clauses and %d variables.",
+  logc("The CNF formula has " SRID_FMT " clauses and %d variables.",
     formula_size, num_cnf_vars);
 }

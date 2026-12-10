@@ -58,16 +58,17 @@ void parse_sr_clause_and_witness(FILE *f, srid_t line_num) {
         // Only the pivot is allowed to map to itself
         FATAL_ERR_IF(subst_pair_incomplete && prev_lit == lit
           && VAR_FROM_LIT(lit) != VAR_FROM_LIT(pivot),
-          "[line %lld] Witness maps literal %d to itself",
+          "[line " SRID_FMT "] Witness maps literal %d to itself",
           TO_DIMACS_LINE(line_num), TO_DIMACS_LIT(lit));
         subst_pair_incomplete = !subst_pair_incomplete;
       case 2:  // We're reading the witness (waterfalls from above)
         FATAL_ERR_IF(VAR_FROM_LIT(lit) > max_var,
-          "[line %lld] Var %d out of range.",
+          "[line " SRID_FMT "] Var %d out of range.",
           TO_DIMACS_LINE(line_num), VAR_FROM_LIT(lit));
         FATAL_ERR_IF(num_times_found_pivot == 2 && lit == NEGATE_LIT(pivot),
-          "[line %lld] In the PR part of the witness, the pivot %d maps to FF",
-          TO_DIMACS_LINE(line_num));
+          "[line " SRID_FMT "] "
+          "In the PR part of the witness, the pivot %d maps to FF",
+          TO_DIMACS_LINE(line_num), TO_DIMACS_LIT(pivot));
         num_witness_atoms_parsed++;
         ra_insert_int_elt(&witnesses, lit);
         break;
@@ -75,7 +76,7 @@ void parse_sr_clause_and_witness(FILE *f, srid_t line_num) {
   }
 
   FATAL_ERR_IF(subst_pair_incomplete,
-    "[line %lld] Missing half of subst map.", TO_DIMACS_LINE(line_num));
+    "[line " SRID_FMT "] Missing half of subst map.", TO_DIMACS_LINE(line_num));
 
   // Because the witness might get minimized, we add the witness terminator
   if (num_witness_atoms_parsed > 0) {
@@ -92,8 +93,8 @@ void parse_sr_clause_and_witness(FILE *f, srid_t line_num) {
   }
 
   // Put the SR clause in "standard form" and check for tautology
-  int is_tautology = sort_and_dedup_new_sr_clause();
-  FATAL_ERR_IF(is_tautology, "[line %lld] The SR clause is a tautology.",
+  int is_taut = sort_and_dedup_new_sr_clause();
+  FATAL_ERR_IF(is_taut, "[line " SRID_FMT "] The SR clause is a tautology.",
     TO_DIMACS_LINE(line_num));
 
   // Officially add both the SR clause and its witness to the data structures

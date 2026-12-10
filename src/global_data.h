@@ -68,6 +68,14 @@
 #define CLAUSE_ID_FROM_LINE_NUM(line_num)  ((line_num) + num_cnf_clauses)
 #define LINE_NUM_FROM_CLAUSE_ID(clause_id) ((clause_id) - num_cnf_clauses)
 
+// Format string for printing the line number during logging.
+// Expects one string format option later, an `SRID_FMT` value.
+#define LINE_FMT          "[line " SRID_FMT "] "
+
+// Format string for printing the line number and ID during logging.
+// Expects two string format options later, both `SRID_FMT` values.
+#define LINE_AND_ID_FMT   "[line " SRID_FMT " | id " SRID_FMT "] "
+
 ////////////////////////////////////////////////////////////////////////////////
 
 // A typed result of an evaluation under a partial assignment
@@ -338,6 +346,19 @@ static inline void err_if_clause_out_of_bounds(srid_t clause, const char *fn) {
 static inline int is_clause_deleted(srid_t clause_index) {
   err_if_clause_out_of_bounds(clause_index, "is_clause_deleted");
   return IS_DELETED_CLAUSE(formula[clause_index]) != 0;
+}
+
+// Error and printing helper function when checking if a clause is deleted.
+static inline void err_if_clause_is_deleted(srid_t clause, const char *fn) {
+  FATAL_ERR_IF(is_clause_deleted(clause),
+    "%s(): Clause " SRID_FMT " was unexpectedly already deleted.",
+    fn, TO_DIMACS_CLAUSE(clause));
+}
+
+static inline void err_if_clause_is_not_deleted(srid_t clause, const char *fn) {
+  FATAL_ERR_IF(!is_clause_deleted(clause),
+    "%s(): Clause " SRID_FMT " was unexpectedly not deleted.",
+    fn, TO_DIMACS_CLAUSE(clause));
 }
 
 static inline int *get_clause_start_unsafe(srid_t clause_index) {

@@ -147,9 +147,7 @@ void print_proof_checking_result(void) {
 
 // Returns the number of unassigned literals if not satisfied, -1 if satisfied.
 int peval_clause_under_alpha(srid_t clause_index) {
-  FATAL_ERR_IF(is_clause_deleted(clause_index),
-    "Trying to evaluate a deleted clause %lld.",
-    TO_DIMACS_CLAUSE(clause_index));
+  err_if_clause_is_deleted(clause_index, "peval_clause_under_alpha");
 
   int *clause_iter = get_clause_start_unsafe(clause_index);
   int *clause_end = get_clause_end(clause_index);
@@ -161,7 +159,7 @@ int peval_clause_under_alpha(srid_t clause_index) {
       case TT: return -1;
       case UNASSIGNED: num_unassigned++; break;
       case FF: break;
-      default: log_fatal_err("Corrupted peval for lit %d and clause %lld.",
+      default: log_fatal_err("Bad peval for lit %d and clause " SRID_FMT ".",
           TO_DIMACS_LIT(lit), TO_DIMACS_CLAUSE(clause_index));
     }
   }
@@ -272,42 +270,23 @@ static inline void gc_lits_db(void) {
 }
 
 void soft_delete_clause(srid_t clause_index) {
-  FATAL_ERR_IF(clause_index < 0 || clause_index > formula_size,
-    "soft_delete_clause(): Clause index %lld was out of bounds (%lld).",
-    clause_index, formula_size);
-
+  err_if_clause_out_of_bounds(clause_index, "soft_delete_clause");
   srid_t clause_ptr = formula[clause_index];
-
-  FATAL_ERR_IF(IS_DELETED_CLAUSE(clause_ptr),
-    "Clause %lld was already deleted.", TO_DIMACS_CLAUSE(clause_index)); 
-
+  err_if_clause_is_deleted(clause_index, "soft_delete_clause");
   formula[clause_index] = DELETE_CLAUSE(clause_ptr);
 }
 
 void soft_undelete_clause(srid_t clause_index) {
-  FATAL_ERR_IF(clause_index < 0 || clause_index > formula_size,
-    "soft_undelete_clause(): Clause index %lld was out of bounds (%lld).",
-    clause_index, formula_size);
-
+  err_if_clause_out_of_bounds(clause_index, "soft_undelete_clause");
   srid_t clause_ptr = formula[clause_index];
-
-  FATAL_ERR_IF(!IS_DELETED_CLAUSE(clause_ptr),
-    "soft_undelete_clause(): Clause %lld was not deleted.",
-    TO_DIMACS_CLAUSE(clause_index)); 
-
+  err_if_clause_is_not_deleted(clause_index, "soft_undelete_clause");
   formula[clause_index] = CLAUSE_IDX(clause_ptr); 
 }
 
 void delete_clause(srid_t clause_index) {
-  FATAL_ERR_IF(clause_index < 0 || clause_index > formula_size,
-    "delete_clause(): Clause index %lld was out of bounds (%lld).",
-    clause_index, formula_size);
-  
+  err_if_clause_out_of_bounds(clause_index, "delete_clause");
   srid_t clause_ptr = formula[clause_index];
-  
-  FATAL_ERR_IF(IS_DELETED_CLAUSE(clause_ptr),
-    "Clause %lld was already deleted.", TO_DIMACS_CLAUSE(clause_index));
-
+  err_if_clause_is_deleted(clause_index, "delete_clause");
   srid_t next_clause_ptr = CLAUSE_IDX(formula[clause_index + 1]);
 
   // TODO: Could break if delete clause just added(?)
@@ -451,7 +430,7 @@ inline int sort_and_dedup_new_sr_clause(void) {
  */
 void discard_formula_after_clause(srid_t clause_index) {
   FATAL_ERR_IF(clause_index >= formula_size,
-    "Cannot discard the formula after clause %lld, as it is out of bounds.",
+    "Cannot discard the formula after out-of-bounds clause " SRID_FMT ".",
     TO_DIMACS_CLAUSE(clause_index));
 
   lits_db_size = formula[clause_index + 1];
@@ -519,7 +498,7 @@ void assume_subst(srid_t line_num) {
     // This ensures no variable appears twice.
     // Note that the pivot can be re-set in the substitution portion
     FATAL_ERR_IF(subst_generations[var] == subst_generation && var != pivot_var,
-      "[line %lld] Literal %d in witness was already set.",
+      "[line " SRID_FMT "] Literal %d in witness was already set.",
       LINE_ID_FROM_LINE_NUM(line_num), TO_DIMACS_LIT(lit));
 
     if (!seen_pivot_divider) {
@@ -626,9 +605,7 @@ srid_t count_occs_for_subst(srid_t line_num, lit_occ_t *lc) {
 
 // Returns the `pivot` literal of the clause (if nonempty), or `-1` if empty.
 int assume_negated_clause(srid_t clause_index, ullong gen) {
-  FATAL_ERR_IF(clause_index < 0 || clause_index > formula_size,
-    "assume_negated_clause(): Clause %lld was out of bounds (%lld).",
-    TO_DIMACS_CLAUSE(clause_index), formula_size);
+  err_if_clause_out_of_bounds(clause_index, "assume_negated_clause");
 
   int *clause_iter = get_clause_start_unsafe(clause_index);
   int *clause_end = get_clause_end(clause_index);
@@ -673,9 +650,7 @@ int assume_negated_clause(srid_t clause_index, ullong gen) {
  *         and `0` otherwise.
  */
 int assume_negated_clause_under_subst(srid_t clause_index, ullong gen) {
-  FATAL_ERR_IF(clause_index < 0 || clause_index > formula_size,
-    "assume_neg_clause_under_subst(): Clause %lld was out of bounds (%lld).",
-    TO_DIMACS_CLAUSE(clause_index), formula_size);
+  err_if_clause_out_of_bounds(clause_index, "assume_neg_clause_under_subst");
   
   int *clause_iter = get_clause_start_unsafe(clause_index);
   int *clause_end = get_clause_end(clause_index);
@@ -697,12 +672,6 @@ int assume_negated_clause_under_subst(srid_t clause_index, ullong gen) {
   }
 
   return 0;
-}
-
-static inline void err_if_clause_is_deleted(srid_t clause_index, char *func) {
-  FATAL_ERR_IF(is_clause_deleted(clause_index),
-    "%s(), Trying to reduce a deleted clause (%lld).",
-    func, TO_DIMACS_CLAUSE(clause_index));
 }
 
 // Evaluate the clause under the substitution.
@@ -864,7 +833,7 @@ void dbg_print_clause(srid_t clause_index) {
 
   int *clause_iter = get_clause_start(clause_index);
   int *clause_end = get_clause_end(clause_index);
-  log_raw(VL_NORMAL, "[%lld] ", TO_DIMACS_CLAUSE(clause_index));
+  log_raw(VL_NORMAL, "[" SRID_FMT "] ", TO_DIMACS_CLAUSE(clause_index));
   for (; clause_iter < clause_end; clause_iter++) {
     log_raw(VL_NORMAL, "%d ", TO_DIMACS_LIT(*clause_iter));
   }
@@ -872,7 +841,7 @@ void dbg_print_clause(srid_t clause_index) {
 }
 
 void dbg_print_clause_under_alpha(srid_t clause_index) {
-  log_raw(VL_NORMAL, "[%lld|a] ", TO_DIMACS_CLAUSE(clause_index));
+  log_raw(VL_NORMAL, "[" SRID_FMT "|a] ", TO_DIMACS_CLAUSE(clause_index));
   int *clause_iter = get_clause_start(clause_index);
   int *end = get_clause_end(clause_index);
   for (; clause_iter < end; clause_iter++) {
@@ -888,7 +857,7 @@ void dbg_print_clause_under_alpha(srid_t clause_index) {
 }
 
 void dbg_print_clause_under_subst(srid_t clause_index) {
-  log_raw(VL_NORMAL, "[%lld|w] ", TO_DIMACS_CLAUSE(clause_index));
+  log_raw(VL_NORMAL, "[" SRID_FMT "|w] ", TO_DIMACS_CLAUSE(clause_index));
   int *clause_iter = get_clause_start(clause_index);
   int *end = get_clause_end(clause_index);
   for (; clause_iter < end; clause_iter++) {
@@ -972,7 +941,7 @@ void dbg_print_witness(srid_t line_num) {
   int *witness_iter = get_witness_start(line_num);
   int *witness_end = get_witness_end(line_num);
 
-  log_raw(VL_NORMAL, "[DBG] [line %lld] Witness: ", line_num + 1);
+  log_raw(VL_NORMAL, "[DBG] [line " SRID_FMT "] Witness: ", line_num + 1);
   for (; witness_iter < witness_end; witness_iter++) {
     int lit = *witness_iter;
     switch (lit) {

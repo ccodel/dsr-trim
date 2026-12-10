@@ -237,9 +237,10 @@ static void store_clause_mapping(lit_occ_t *l, srid_t clause_index) {
 
   return; // Only go to the error case via `goto`
   err_could_not_find_mapping:
-  logc("%d %d %d %d", m->start_idx, m->end_idx, m->size, m->alloc_size);
+  logc(SRID_FMT " " SRID_FMT " " SRID_FMT " " SRID_FMT,
+      m->start_idx, m->end_idx, m->size, m->alloc_size);
   dbg_print_lit_occ_for_lit(l, lit);
-  log_fatal_err("Could not find clause %lld in mapping for lit %d.",
+  log_fatal_err("Could not find clause " SRID_FMT " in mapping for lit %d.",
       TO_DIMACS_CLAUSE(clause_index), TO_DIMACS_LIT(lit));
 }
 
@@ -444,9 +445,7 @@ static void move_last_backward(lit_occ_t *l, int lit, fl_clause_t *fl) {
  * are not changed.
  */
 void lit_occ_delete_clause(lit_occ_t *l, srid_t clause_index) {
-  FATAL_ERR_IF(is_clause_deleted(clause_index),
-    "lit_occ_delete_clause(): Clause %lld was already deleted.",
-    TO_DIMACS_CLAUSE(clause_index));
+  err_if_clause_is_deleted(clause_index, "lit_occ_delete_clause");
 
   int *clause_ptr = get_clause_start_unsafe(clause_index);
   int *end_ptr = get_clause_end(clause_index);
@@ -479,7 +478,7 @@ void lit_occ_delete_clause(lit_occ_t *l, srid_t clause_index) {
       }
     } else {
       log_fatal_err("lit_occ_delete_clause(): Literal %d has negative "
-        "occurrences (%d) after deleting clause %lld.",
+        "occurrences (%d) after deleting clause " SRID_FMT ".",
         TO_DIMACS_LIT(lit), occs, TO_DIMACS_CLAUSE(clause_index));
     }
   }
@@ -522,28 +521,29 @@ void dbg_print_lit_occ_for_lit(lit_occ_t *l, int lit) {
     last = -1;
   }
 
-  logc_raw("[Lit %d] #occs = %d, first = %lld, last = %lld",
+  logc_raw("[Lit %d] #occs = %d, first = " SRID_FMT ", last = " SRID_FMT,
         TO_DIMACS_LIT(lit), occ,
         TO_DIMACS_CLAUSE(first), TO_DIMACS_CLAUSE(last));
   if (l->lits_clauses != NULL) {
-    logc_raw(", st_id = %lld, end_id = %lld, size = %lld, alloc_size = %lld, clauses:",
+    logc_raw(", st_id = " SRID_FMT ", end_id = " SRID_FMT
+      ", size = " SRID_FMT ", alloc_size = " SRID_FMT ", clauses:",
       START_IDX(l, lit), END_IDX(l, lit),
       SIZE_IDX(l, lit), l->lits_clauses[lit].alloc_size);
     srid_t *clauses = CLAUSES(l, lit);
 
     for (int i = 0; i < START_IDX(l, lit); i++) {
       srid_t clause_idx = clauses[i];
-      logc_raw(" (%lld)", TO_DIMACS_CLAUSE(clause_idx));
+      logc_raw(" (" SRID_FMT ")", TO_DIMACS_CLAUSE(clause_idx));
     }
 
     for (int i = START_IDX(l, lit); i < END_IDX(l, lit); i++) {
       srid_t clause_idx = clauses[i];
-      logc_raw(" %lld", TO_DIMACS_CLAUSE(clause_idx));
+      logc_raw(" " SRID_FMT, TO_DIMACS_CLAUSE(clause_idx));
     }
 
     for (int i = END_IDX(l, lit); i < SIZE_IDX(l, lit); i++) {
       srid_t clause_idx = clauses[i];
-      logc_raw(" (%lld)", TO_DIMACS_CLAUSE(clause_idx));
+      logc_raw(" (" SRID_FMT ")", TO_DIMACS_CLAUSE(clause_idx));
     }
   }
   logc_raw("\n"); 
@@ -578,7 +578,7 @@ void lit_occ_validate(lit_occ_t *l) {
     lc_map_t *m = &l->lits_clauses[lit];
     if (m->clauses == NULL) {
       if (occs > 0) {
-        log_fatal_err("Literal %d has %lld occurrences but no clause mapping.",
+        log_fatal_err("Literal %d has " SRID_FMT " occurrences but no clauses.",
             TO_DIMACS_LIT(lit), occs);
       } else {
         continue;
@@ -595,7 +595,8 @@ void lit_occ_validate(lit_occ_t *l) {
     }
 
     if (occs != 0) {
-      logc("Occurrences didn't match for literal %d: expected %lld, found %lld",
+      logc("Occurrences didn't match for literal %d: "
+          "expected " SRID_FMT ", got " SRID_FMT,
           TO_DIMACS_LIT(lit), l->lits_occurrences[lit],
           l->lits_occurrences[lit] - occs);
       dbg_print_lit_occ_for_lit(l, lit);
