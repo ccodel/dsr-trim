@@ -319,7 +319,13 @@ typedef struct line_RAT_hint_information {
 
 static line_RAT_info_t *lines_RAT_hint_info = NULL;
 static int lines_RAT_hint_info_alloc_size = 0;
+
+// A counter for the number of RAT clauses encountered on the current line.
+// Managed by `get_num_RAT_clauses()` and `add_RAT_clause_hint()`.
 static int num_RAT_clauses = 0;
+
+// A counter for the number of reduced clauses encountered on the current line.
+// Managed by `get_num_reduced_clauses()` and `add_reduced_clause_hint()`.
 static int num_reduced_clauses = 0;
 
 // Indexed by the 0-indexed `current_line`.
@@ -2234,7 +2240,12 @@ static void mark_and_store_up_refutation(srid_t from_clause, ullong gen) {
 
 // A wrapper for `mark_and_store_up_refutation()` for the empty clause.
 static inline void mark_and_store_empty_clause_refutation(srid_t c, ullong g) {
+  // (Re)set various counters and flags for when we derived the empty clause.
+  // Notably, the empty clause must be derivable using only UP.
+  // Thus, there are no reduced clauses or RAT clauses.
   derived_empty_clause = 1;
+  num_reduced_clauses = 0;
+  num_RAT_clauses = 0;
   mark_and_store_up_refutation(c, g);
 }
 
@@ -3475,12 +3486,6 @@ static void alloc_min_max_clauses_to_check(void) {
     num_parsed_add_lines * sizeof(fl_clause_t));
 }
 
-static void store_clause_check_range(srid_t line_num) {
-  return;
-  // fl_clause_t *fl = &lines_fl_clauses_to_check[line_num];
-  // get_fl_clause_for_subst(line_num, &lit_occ, fl);
-}
-
 /**
  * @brief Get the min max clause to check object
  * 
@@ -3852,21 +3857,22 @@ static void add_wps_and_up_initial_clauses(void) {
   current_line = 0;
   srid_t end_of_formula = formula_size - parsed_empty_clause;
   for (; c < end_of_formula && !derived_empty_clause; c++) {
-    // Store the min/max clause range to check, given the current formula state
-    // If we end up SR-checking this clause later, we use this range
-    store_clause_check_range(current_line);
-
-    // Now process any user deletions by removing their watch pointers.
+    // Process any user deletions by removing their watch pointers.
     // This function "soft deletes" the clauses from the formula,
     // which means we keep their literals while treating the clause as deleted.
     remove_wps_from_user_deleted_clauses(c);
 
-    // Now perform UP on the "newly-added" clause
-    add_wps_and_perform_up(c, 0);
-
-    // "Commit" the new clause
-    lit_occ_add_clause(&lit_occ, c);
+    // Now perform UP on the "to-be-added" clause.
+    // We increment `current_line` before doing UP because we ultimately want
+    // to record the line number associated with the empty clause.
+    // We entered this loop because doing UP on the formula alone didn't
+    // derive the empty clause, so we need at least one clause addition
+    // to derive the empty clause. Thus, the `current_line` represents the
+    // number of clause additions we need before deriving the empty clause.
+    // This "off-by-one error" is handled "more correctly" elsewhere.
     current_line++;
+    add_wps_and_perform_up(c, 0);
+    lit_occ_add_clause(&lit_occ, c); // "Commit" the new clause to the formula
   }
 
   if (!derived_empty_clause) {
