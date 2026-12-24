@@ -516,6 +516,16 @@ void assume_subst(srid_t line_num) {
 }
 
 /**
+ * @brief Sets the witness to be the single DRAT pivot.
+ * 
+ * More efficient than calling `assume_subst()` when the witness
+ * is for a DRAT line.
+ */
+void assume_pivot_subst(int pivot) {
+  set_mapping_for_subst(pivot, SUBST_TT);
+}
+
+/**
  * @brief Store the first/last range of clauses for the substitution in `fl`.
  * 
  * To minimize the number of reduced clauses to check during SR checking,
@@ -619,6 +629,37 @@ int assume_negated_clause(srid_t clause_index, ullong gen) {
   }
 
   return pivot;
+}
+
+/**
+ * @brief Assumes the negation of the current clause under the RAT pivot.
+ * 
+ * Used to more efficiently assume the negation of a clause under a DRAT
+ * witness, which is given explicitly as the pivot argument.
+ * 
+ * @return `SATISFIED_OR_MUL` if satisfied by the pivot or by alpha, 0 otherwise.
+ */
+int assume_negated_clause_under_pivot(srid_t clause_index, ullong gen, int pivot) {
+  err_if_clause_out_of_bounds(clause_index, "assume_neg_clause_under_pivot");
+
+  int *clause_iter = get_clause_start_unsafe(clause_index);
+  int *clause_end = get_clause_end(clause_index);
+  for (; clause_iter < clause_end; clause_iter++) {
+    int lit = *clause_iter;
+    if (lit == pivot) return SATISFIED_OR_MUL;
+    else if (NEGATE_LIT(lit) == pivot) continue;
+
+    // Add unassigned literals to `alpha`
+    int eval = peval_lit_under_alpha(lit);
+    switch (eval) {
+      case FF: break; // Ignore the literal
+      case TT: return SATISFIED_OR_MUL;
+      case UNASSIGNED: set_lit_for_alpha(NEGATE_LIT(lit), gen); break;
+      default: log_fatal_err("Corrupted peval value: %d.", eval);
+    }
+  }
+
+  return 0;
 }
 
 /**

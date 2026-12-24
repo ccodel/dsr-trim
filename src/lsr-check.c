@@ -290,7 +290,7 @@ static int check_only_hints(srid_t *hints_iter, srid_t *hints_end, int pivot) {
       case REDUCED:;
         occs++;
         hints_iter++;
-        int neg_res = assume_negated_clause_under_subst(c, alpha_generation);
+        int neg_res = assume_negated_clause_under_pivot(c, alpha_generation, pivot);
         if (neg_res == SATISFIED_OR_MUL) {
           SKIP_REMAINING_UP_HINTS(hints_iter, hints_end);
         } else {
@@ -481,8 +481,9 @@ static void check_line(void) {
   alpha_generation += GEN_INC;
   subst_generation++;
 
-  // Make the negated literals of the candidate clause persist for all RAT hints
-  ullong cc_gen = alpha_generation + (GEN_INC * get_num_RAT_hints());
+  // Make the negated literals persist in `alpha` for all RAT hints.
+  // We multiply the number of timestamps by 2 to allow for 2 hint passes.
+  ullong cc_gen = alpha_generation + ((2 * GEN_INC) * get_num_RAT_hints());
   srid_t candidate_clause_id = CLAUSE_ID_FROM_LINE_NUM(current_line);
   int pivot = assume_negated_clause(candidate_clause_id, cc_gen);
 
@@ -506,22 +507,21 @@ static void check_line(void) {
   // Next, we try to validate the line by checking only the hints mentioned.
   // If all reduced clauses are mentioned in a hint, then all remaining clauses
   // are not reduced by the witness, and thus the line is valid.
+  // NOTE: We assume the substitution differently, depending on the code path.
 
-  // If the witness is a single literal, then we check only the RAT clauses
-  ullong orig_gen = alpha_generation;
+  // If the witness is a single literal, then we check only the RAT clauses.
   if (get_witness_size(current_line) <= 1) {
+    assume_pivot_subst(pivot);
     if (check_only_hints(hints_iter, hints_end, pivot)) {
       goto finish_line;
     }
-    alpha_generation = orig_gen;
-  }
-
-  // If instead the witness is PR/SR, then we call a slightly slower function
-  // that checks only the hints mentioned in the line.
-  assume_subst(current_line);
-  if (get_witness_size(current_line) > 1
-        && check_only_hints2(hints_iter, hints_end)) {
-    goto finish_line;
+  } else {
+    // If instead the witness is PR/SR, then we call a slightly slower function
+    // that checks only the hints mentioned in the line.
+    assume_subst(current_line);
+    if (check_only_hints2(hints_iter, hints_end)) {
+      goto finish_line;
+    }
   }
 
   // If the check fails, we do it the old-fashioned way.
@@ -529,15 +529,13 @@ static void check_line(void) {
   
   fl_clause_t check_range;
   get_fl_clause_for_subst(current_line, &lit_occ, &check_range);
-  alpha_generation = orig_gen;
-
   logv(LINE_AND_ID_FMT "Checking clauses " SRID_FMT " to " SRID_FMT, 
       get_line_id_for_line_num(current_line),
       LINE_ID_FROM_LINE_NUM(current_line),
       TO_DIMACS_CLAUSE(check_range.first_clause),
       TO_DIMACS_CLAUSE(check_range.last_clause));
 
-  // Now for each (not-deleted) clause, check that it is either
+  // Now for each (not-deleted) clause, check that it is either:
   //   - Satisfied or not reduced by the witness
   //   - A reduced clause, whose hints derive contradiction
   srid_t *hints_start = hints_iter;
