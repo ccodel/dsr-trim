@@ -109,7 +109,7 @@ cli_res_t cli_handle_opt(cli_opts_t *cli, int opt, int optopt,
   case STREAMING_OPT:       p_strategy = PS_STREAMING; break;
   case DIR_OPT:
     len = snprintf(cli->cnf_file_path_buf, MAX_FILE_PATH_LEN, "%s", optarg);
-    FATAL_ERR_IF(len >= MAX_FILE_PATH_LEN, "Directory prefix too long.");
+    FATAL_ERR_IF(len >= MAX_FILE_PATH_LEN - 2, "Directory prefix too long.");
     FATAL_ERR_IF(len == 0, "Empty directory string provided.");
     cli->cnf_file_path = ((char *) cli->cnf_file_path_buf) + len;
 
@@ -123,7 +123,7 @@ cli_res_t cli_handle_opt(cli_opts_t *cli, int opt, int optopt,
     break;
   case NAME_OPT:
     len = snprintf(cli->cnf_file_path_buf, MAX_FILE_PATH_LEN, "%s", optarg);
-    FATAL_ERR_IF(len >= MAX_FILE_PATH_LEN, "Name prefix too long.");
+    FATAL_ERR_IF(len >= MAX_FILE_PATH_LEN - 1, "Name prefix too long.");
     FATAL_ERR_IF(len == 0, "Empty name prefix string provided.");
     cli->cnf_file_path = ((char *) cli->cnf_file_path_buf) + len;
     copy_and_update_bufs(cli, len);

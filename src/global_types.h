@@ -64,8 +64,12 @@ typedef unsigned int usrid_t;
 #define SRID_FMT          "%d"
 #endif
 
-/** Resizes an "allocation size value" when the container gets full. */
-#define RESIZE(x)        (((x) * 3) >> 1)
+// Default initial for array-like data structures.
+#define INIT_ARR_SIZE    (4)
+
+/** Resizes an "allocation size value" when the container gets full.
+ *  The `+ 1` ensures the result is always strictly greater than `x`. */
+#define RESIZE(x)        ((((x) * 3) >> 1) + 1)
 
 #define RESIZE_ARR(arr, alloc_size, size, data_size)       do {                \
     if (size >= alloc_size) {                                                  \

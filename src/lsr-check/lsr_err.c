@@ -58,13 +58,15 @@ void lsr_err_no_rat_hint_group(srid_t clause_id) {
         log_err_raw("c Line " SRID_FMT " had no RAT hints, so we expected "
           "a direct RUP contradiction.\n",
           parsed_line_id);
-        srid_t last_up_hint = *(get_hints_end() - 1);
-        log_err_raw("c No contradiction on the last UP hint " SRID_FMT ".\n",
-          TO_DIMACS_CLAUSE(last_up_hint));
-        log_err_raw("c Last unit hint, clause " SRID_FMT ": ",
-          TO_DIMACS_CLAUSE(last_up_hint));
+        if (get_hints_start() == get_hints_end()) {
+          log_err_raw("c No UP hints found.\n");
+          break;
+        }
+        srid_t last_up_hint = FROM_DIMACS_CLAUSE(*(get_hints_end() - 1));
+        log_err_raw("c No contradiction on the last UP hint " SRID_FMT
+          ", with literals: ", TO_DIMACS_CLAUSE(last_up_hint));
         dbg_print_clause(last_up_hint);
-        log_err_raw("c Last unit, under the assignment: ");
+        log_err_raw("c Last unit clause, under the assignment: ");
         dbg_print_clause_under_alpha(last_up_hint);
       }
       break;

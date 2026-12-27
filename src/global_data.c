@@ -96,10 +96,10 @@ int absllongcmp(const void *a, const void *b) {
 }
 
 void init_global_data(void) {
-  lits_db_alloc_size = num_cnf_clauses * 4;
-  formula_alloc_size = num_cnf_clauses * 2;
-  alpha_subst_alloc_size = num_cnf_vars * 4;
-  max_var = num_cnf_vars - 1;
+  lits_db_alloc_size = MAX(num_cnf_clauses * 4, INIT_ARR_SIZE);
+  formula_alloc_size = MAX(num_cnf_clauses * 2, INIT_ARR_SIZE);
+  alpha_subst_alloc_size = MAX(num_cnf_vars * 4, INIT_ARR_SIZE);
+  max_var = MAX(0, num_cnf_vars - 1);
 
   lits_db_size = 0;
   formula_size = 0;
@@ -115,12 +115,12 @@ void init_global_data(void) {
   switch (p_strategy) {
     case PS_EAGER:
       // When eagerly parsing, we want a good amount of pre-allocated memory
-      ra_init(&witnesses, num_cnf_clauses * 5, formula_alloc_size, sizeof(int));
+      ra_init(&witnesses, lits_db_alloc_size, formula_alloc_size, sizeof(int));
       break;
     case PS_STREAMING:
-      // When streaming, we only expect a single witness at a time, which is
-      // roughly bounded above by twice the number of variables
-      ra_init(&witnesses, num_cnf_vars * 2, 2, sizeof(int));
+      // When streaming, we only store a single witness at a time.
+      // The size of the witness is roughly bounded by the number of variables.
+      ra_init(&witnesses, MAX(num_cnf_vars, INIT_ARR_SIZE), 2, sizeof(int));
       break;
     default: log_fatal_err("Unknown parsing strategy: %d.", p_strategy);
   }
@@ -461,7 +461,7 @@ inline int get_witness_size(srid_t line_num) {
 // Expands the min/max clause range `fl` to include the range for `lit`.
 static void add_fl_for_lit(int lit, lit_occ_t *lc, fl_clause_t *fl) {
   fl_clause_t *lit_fl = get_first_last_clause_for_lit(lc, lit);
-  if (lit_fl->first_clause != -1) {
+  if (lit_fl != NULL && lit_fl->first_clause != -1) {
     fl->first_clause = MIN(fl->first_clause, lit_fl->first_clause); 
     fl->last_clause = MAX(fl->last_clause, lit_fl->last_clause);
   }

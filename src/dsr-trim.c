@@ -1802,7 +1802,7 @@ static void parse_entire_dsr_file(void) {
 static void prepare_dsr_trim_data(void) {
   // Allocate an empty watch pointer array for each literal
   // Allocate some additional space, since we'll probably add new literals later
-  wps_alloc_size = MAX_LIT_EXCLUSIVE * 2;
+  wps_alloc_size = MAX(MAX_LIT_EXCLUSIVE * 2, INIT_ARR_SIZE);
   wps = xcalloc(wps_alloc_size, sizeof(srid_t *));
   wp_alloc_sizes = xcalloc(wps_alloc_size, sizeof(int)); 
   wp_sizes = xcalloc(wps_alloc_size, sizeof(int));
@@ -1814,22 +1814,23 @@ static void prepare_dsr_trim_data(void) {
   }
 
   // Allocate empty reasons array for each variable, plus extra space
-  vars_unit_indexes_alloc_size = max_var + 1;
+  vars_unit_indexes_alloc_size = MAX(max_var + 1, INIT_ARR_SIZE);
   vars_unit_indexes = xmalloc_memset(vars_unit_indexes_alloc_size * sizeof(int), 0xff);
 
   // Allocate space for the unit lists. Probably won't be too large
-  units_alloc_size = max_var + 1;
+  units_alloc_size = MAX(max_var + 1, INIT_ARR_SIZE);
   unit_literals = xmalloc(units_alloc_size * sizeof(int));
   unit_clauses = xmalloc(units_alloc_size * sizeof(srid_t));
 
   // Allocate space for the dependency markings
-  vars_dependency_markings_alloc_size = max_var + 1;
+  vars_dependency_markings_alloc_size = MAX(max_var + 1, INIT_ARR_SIZE);
   vars_dependency_markings = xcalloc(vars_dependency_markings_alloc_size, sizeof(ullong));
 
-  RAT_marked_vars_alloc_size = max_var + 1;
+  RAT_marked_vars_alloc_size = MAX(max_var + 1, INIT_ARR_SIZE);
   RAT_marked_vars = xmalloc(RAT_marked_vars_alloc_size * sizeof(int));
 
-  bmask_init(&bmask, RESIZE(num_cnf_clauses));
+  size_t bmask_alloc_size = MAX(num_cnf_clauses, INIT_ARR_SIZE);
+  bmask_init(&bmask, RESIZE(bmask_alloc_size));
 
   // If we are backwards checking, allocate additional structures
   if (ch_mode == BACKWARDS_CHECKING_MODE) {
@@ -1856,11 +1857,15 @@ static void prepare_dsr_trim_data(void) {
   // skipping clauses deleted during CNF parse, such as tautologies.
   // Since the `add_formula` function deletes duplicate clauses,
   // we must call `ra_init(&deletions)` before running this loop.
-  ht_init_with_size(&clause_id_ht, sizeof(srid_t), formula_size / 2);
+  ht_init_with_size(&clause_id_ht, sizeof(srid_t),
+      MAX(DEFAULT_INIT_HT_SIZE, formula_size / 2));
   ht_init(&clause_mults_ht, sizeof(clause_mult_t));
   for (srid_t i = 0; i < formula_size; i++) {
     if (!is_clause_deleted(i)) {
       add_formula_clause_to_ht(i);
+    } else if (ch_mode == FORWARDS_CHECKING_MODE) {
+      // Delete tautologies (which are the only clauses deleted at this point)
+      store_user_deletion(i);
     }
   }
 
@@ -3146,20 +3151,14 @@ static void add_wps_and_perform_up(srid_t clause_index, ullong gen) {
       }
     }
 
-    switch (non_ff_lits) {
-      case 0:
-        mark_and_store_empty_clause_refutation(clause_index, gen);
-        break;
-      case 1:
-        // We can set this clause as a unit if it has one unassigned literal.
-        // Regardless of being unit or not, add watch pointers
-        if (unassigned_lits == 1) {
-          set_unit_clause(clause[0], clause_index, GLOBAL_GEN);
-        }
-      default: // fallthrough
-        add_wp_for_lit(clause[0], clause_index);
-        add_wp_for_lit(clause[1], clause_index);
-        break;
+    add_wp_for_lit(clause[0], clause_index);
+    add_wp_for_lit(clause[1], clause_index);
+
+    if (non_ff_lits == 0) {
+      mark_and_store_empty_clause_refutation(clause_index, gen);
+      return;
+    } else if (non_ff_lits == 1 && unassigned_lits == 1) {
+      set_unit_clause(clause[0], clause_index, GLOBAL_GEN);
     }
   }
 
@@ -4015,12 +4014,12 @@ int main(int argc, char **argv) {
     case PRINT_UNSAT_CORE_OPT:
       FATAL_ERR_IF(print_unsat_core_flag, "Cannot set `-C` or `--unsat-core` twice.");
       print_unsat_core_flag = 1;
-      strncpy(unsat_core_file_path, argv[optind - 1], MAX_FILE_PATH_LEN - 1);
+      strncpy(unsat_core_file_path, optarg, MAX_FILE_PATH_LEN - 1);
       break;
     case EMIT_VALID_FORM_OPT:
       FATAL_ERR_IF(emit_valid_formula_flag, "Cannot set `--emit-valid-formula-to` twice.");
       emit_valid_formula_flag = 1;
-      strncpy(valid_formula_file_path, argv[optind - 1], MAX_FILE_PATH_LEN - 1);
+      strncpy(valid_formula_file_path, optarg, MAX_FILE_PATH_LEN - 1);
       break;
     case DEL_UNITS_OPT:
       FATAL_ERR_IF(del_units_set, "Cannot set `--delete-units` twice.");

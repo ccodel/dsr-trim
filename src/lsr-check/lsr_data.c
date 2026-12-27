@@ -46,8 +46,7 @@ srid_t get_line_id_for_line_num(srid_t line_num) {
 }
 
 static void store_line_num(srid_t line_num) {
-  RESIZE_ARR(line_ids, line_ids_alloc_size,
-    current_line, sizeof(srid_t));
+  RESIZE_ARR(line_ids, line_ids_alloc_size, current_line, sizeof(srid_t));
   line_ids[current_line] = line_num;
 }
 
@@ -125,6 +124,7 @@ static inline void delete_stored_clauses(void) {
  */
 static void prepare_deletions_for_next_deletion_line(void) {
   if (p_strategy == PS_EAGER) {
+    ra_commit_empty_ranges_until(&deletions, current_line); // Skipped IDs
     ra_commit_range(&deletions);
   } else {
     delete_stored_clauses();
@@ -141,7 +141,9 @@ static void prepare_deletions_for_next_deletion_line(void) {
  * @param clause_id The clause to be deleted, in 1-indexed (DIMACS) form.
  */
 static void store_deletion(srid_t clause_id) {
-  FATAL_ERR_IF(clause_id <= 0, "Bad deletion ID: " SRID_FMT, clause_id);
+  // NOTE: the OOB check checks that 0 <= clause_id <= formula_size,
+  //       and in this case, `clause_id` is 1-indexed.
+  err_if_clause_out_of_bounds(clause_id, "store_deletion");
   clause_id = FROM_DIMACS_CLAUSE(clause_id);
   ra_insert_srid_elt(&deletions, clause_id); 
 }
@@ -198,6 +200,8 @@ void dbg_print_lsr_hints(void) {
  * @brief Allocates memory for LSR-specific data structures. If the parsing
  *        strategy is `EAGER`, this function also parses the entire file.
  * 
+ * Requires that `parse_cnf()` has already been called.
+ * 
  * Upon return, the `current_line` is set to 0.
  */
 void prepare_lsr_check_data(void) {
@@ -218,7 +222,6 @@ void prepare_lsr_check_data(void) {
   } else {
     ra_init(&hints, num_cnf_vars, 2, sizeof(srid_t));
     ra_init(&deletions, num_cnf_clauses / 16, 2, sizeof(srid_t));
-    max_line_id = num_cnf_clauses;
   }
 
   current_line = 0;
@@ -297,7 +300,8 @@ line_type_t parse_lsr_line(void) {
   current_line = LINE_NUM_FROM_LINE_ID(line_id); // Convert out of DIMACS
   switch (line_type) {
     case DELETION_LINE:
-      // Ensure that the line ID is (non-strictly) monotonically increasing
+      // Ensure that the line ID is (non-strictly) monotonically increasing.
+      // It is allowed for the first deletion line(s) to "point into" the CNF.
       FATAL_ERR_IF(line_id < max_line_id,
         "Deletion line ID (" SRID_FMT ") decreases.", line_id);
       max_line_id = line_id;
@@ -319,16 +323,16 @@ line_type_t parse_lsr_line(void) {
 
       break;
     case ADDITION_LINE:
-      // Check that the line id is strictly monotonically increasing
-      FATAL_ERR_IF(line_id <= max_line_id,
+      // Ensure that the clause's line ID is strictly monotonically increasing.
+      // Because `max_line_id` starts at 0, we include the initial CNF clauses.
+      FATAL_ERR_IF(line_id <= MAX(num_cnf_clauses, max_line_id),
         "Addition line ID (" SRID_FMT ") doesn't increase.", line_id);
       max_line_id = line_id;
       store_line_num(num_parsed_lines);
 
       // Create deleted (empty) clauses until the formula size catches up
       while (formula_size < max_line_id - 1) {
-        commit_clause();
-        delete_clause(formula_size - 1);
+        commit_and_delete_clause();
       }
 
       parse_sr_clause_and_witness(lsr_file, current_line);

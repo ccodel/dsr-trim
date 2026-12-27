@@ -121,9 +121,10 @@ int read_formula_lit(FILE *f) {
     while (scan_until_char(f, '\n')) {
       int c = getc_unlocked(f);
       if (c == DIMACS_COMMENT_LINE) {
-        // Read to the end of the line, discarding the comment
-        while (getc_unlocked(f) != '\n') {}
-        ungetc('\n', f); // Invariant: leave newlines unconsumed
+        CONSUME_LINE(f, c); // Discard the rest of the comment line
+        if (c == '\n') {
+          ungetc(c, f); // Invariant: leave newlines unconsumed
+        }
       } else {
         ungetc(c, f);
         break;
@@ -169,9 +170,7 @@ srid_t read_clause_id_binary(FILE *f) {
   int new_lsb, shift = 0;
   do {
     new_lsb = getc_unlocked(f);
-    if (shift == 0 && new_lsb == EOF) {
-      return EOF;
-    }
+    FATAL_ERR_IF(new_lsb == EOF, "EOF while parsing binary clause ID.");
 
     x |= ((srid_t) (new_lsb & 0x7f)) << shift;
     shift += 7;
