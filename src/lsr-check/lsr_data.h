@@ -116,6 +116,7 @@ void dbg_print_lsr_hints(void);
 void prepare_lsr_check_data(void);
 int has_another_lsr_line(void);
 line_type_t prepare_next_lsr_line(void);
+void process_trailing_deletions(void);
 
 line_type_t parse_lsr_line(void);
 void parse_entire_lsr_file(void);

@@ -8,6 +8,8 @@ lsr-check:
     (1/7/25): When implementing EAGER proof checking, the first/last updates were assuming the literals of interest are in the candidate clause. But now we must perform FLUs as we check the formula, and so an explicit clause_index is passed. Otherwise, we try to RAT check clauses beyond where we've checked so far.
     (4/9/25): `max_line_id` was always set to `num_cnf_clauses`, even when doing EAGER parsing, which would cause lsr-check to think there are no LSR lines after all. Now `max_line_id` is only set during STREAMING parsing.
     (10/29/26): The candidate clause's ID previously was erroneously allowed to appear as a global UP hint in an LSR proof, which allowed bad proofs to be checked as `VERIFIED UNSAT`. The fix was a bit subtle: a negative RAT hint in SR proofs is allowed, but the candidate clause's ID can never appear as a positive UP/RAT hint.
+    (12/28/26): Trailing deletion lines (i.e., after the last addition line) were not being processed correctly. The fix was to add a new helper function, and to fix a bug in `range_array`.
+    (12/28/26): The eager vs streaming modes differed on how invalid but unneeded UP hints were handled. For example, if a UP derivation mentions a deleted clause, but after the prior chain of hints would derive a refutation, one mode would reject the hint while the other would accept the proof. Added code to accept the proof.
 
 dsr-trim:
     - Some invariant regarding candidate_assumed_literals_index/candidate_unit_clauses_index and RAT_assumed_literals_index/RAT_unit_literals_index was off. Refactored into increment/decrement_state(). (Needs better name.)

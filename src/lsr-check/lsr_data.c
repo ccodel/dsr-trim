@@ -124,8 +124,10 @@ static inline void delete_stored_clauses(void) {
  */
 static void prepare_deletions_for_next_deletion_line(void) {
   if (p_strategy == PS_EAGER) {
-    ra_commit_empty_ranges_until(&deletions, current_line); // Skipped IDs
+    // Cap off any deletions accrued before this new addition line,
+    // then fill in any gaps of the skipped IDs, where there aren't any dels.
     ra_commit_range(&deletions);
+    ra_commit_empty_ranges_until(&deletions, current_line + 1);
   } else {
     delete_stored_clauses();
     ra_reset(&deletions);
@@ -162,19 +164,17 @@ static void insert_hint(srid_t clause_id) {
   srid_t id = CLAUSE_ABS(clause_id); // 1-indexed, non-negative
   srid_t current_line_id = LINE_ID_FROM_LINE_NUM(current_line); // 1-indexed
 
-  // Generally, a clause hint is invalid if the clause has already been
-  // deleted, or if the ID is out of bounds. The one exception is if `id` 
-  // is the ID of the current line; in SR proofs, the current clause's
-  // ID is allowed to start a new hint group, but cannot appear as a 
-  // unit-propagation hint, since its negation has been added to the truth
-  // assignment and is otherwise not yet a part of the formula.
+  // Generally, a clause hint is invalid if the clause ID is out of bounds.
+  // The one exception is if `id` is the ID of the current line;
+  // in SR proofs, the current clause's ID may start a new hint group (-),
+  // but cannot appear as a unit-propagation hint (+),
+  // since its negation has been added to the truth assignment
+  // and is otherwise not yet a part of the formula.
   // This occurs when the SR substitution witness reduces but does not
   // satisfy the clause to be added, so we must check a UP refutation,
   // the same as any other RAT clause in the formula.
-  FATAL_ERR_IF(is_clause_deleted(FROM_DIMACS_CLAUSE(id))
-      || id > current_line_id
-      || (clause_id == current_line_id),
-     LINE_AND_ID_FMT "Clause hint " SRID_FMT " is out of bounds or is deleted.",
+  FATAL_ERR_IF(id > current_line_id || (clause_id == current_line_id),
+     LINE_AND_ID_FMT "Clause hint " SRID_FMT " is out of bounds.",
     num_parsed_lines, current_line_id, clause_id);   
 
   ra_insert_srid_elt(&hints, clause_id);
@@ -277,6 +277,23 @@ line_type_t prepare_next_lsr_line(void) {
     return ADDITION_LINE;
   } else {
     return parse_lsr_line();
+  }
+}
+
+/**
+ * @brief Process any deletions that come after the final addition line.
+ * 
+ * Trailing deletions are only processed if the proof doesn't derive UNSAT.
+ * In this case, we still want to ensure that any trailing deletions delete
+ * valid clauses. Call this function once all addition lines have been checked.
+ */
+void process_trailing_deletions(void) {
+  if (p_strategy == PS_EAGER) {
+    for (srid_t i = current_line; i < deletions.indexes_size; i++) {
+      delete_stored_clauses();
+    }
+  } else {
+    delete_stored_clauses();
   }
 }
 
@@ -384,6 +401,12 @@ void parse_entire_lsr_file(void) {
   // Just in case, commit the hints and deletions
   ra_commit_range(&hints);
   ra_commit_range(&deletions);
+
+  // We should check no more clauses than we currently have in the formula.
+  // This might result in a *smaller* max_line_id than when recorded during
+  // parsing, since trailing deletion lines can have larger line IDs.
+  // Basically, `max_line_id` means `max_clause_id`.
+  max_line_id = formula_size;
   
   if (detected_empty_clause) {
     logc("Detected the empty clause on line " SRID_FMT ".",

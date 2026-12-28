@@ -88,6 +88,7 @@ void ra_uncommit_range(range_array_t *ra) {
  * 
  * This function should be called when the indexes between the current
  * `indexes_size` and the provided `range_index` should be empty.
+ * Although, this function commits any uncommitted elements in the first range.
  * 
  * The caller must ensure that `ra` is not `NULL`.
  */
@@ -100,7 +101,7 @@ void ra_commit_empty_ranges_until(range_array_t *ra, ullong range_index) {
   // setting the `indexes` directly.
   ullong new_size = MAX(range_index + 1, old_size);
   RESIZE_ARR(ra->indexes, ra->indexes_alloc_size, new_size, sizeof(srid_t));
-  for (ullong i = old_size; i <= range_index; i++) {
+  for (ullong i = old_size + 1; i <= range_index; i++) {
     ra->indexes[i] = ra->data_size;
   }
   

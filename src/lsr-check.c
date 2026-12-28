@@ -194,7 +194,8 @@ static void print_long_help_msg(FILE *f) {
 static int reduce(srid_t clause_index) {
   FATAL_ERR_IF(is_clause_deleted(clause_index), LINE_AND_ID_FMT
     "Trying to unit propagate on a deleted clause " SRID_FMT ".",
-    TO_DIMACS_CLAUSE(current_line), LINE_ID_FROM_LINE_NUM(current_line),
+    get_line_id_for_line_num(current_line),
+    LINE_ID_FROM_LINE_NUM(current_line),
     TO_DIMACS_CLAUSE(clause_index));
 
   int unit_lit = CONTRADICTION;
@@ -246,6 +247,7 @@ static int unit_prop(srid_t **hint_ptr, srid_t *hints_end, ullong gen) {
   while (hints_iter < hints_end && (up_clause = *hints_iter) > 0) {
     hints_iter++;
     up_clause = FROM_DIMACS_CLAUSE(up_clause);
+
     // Perform unit propagation against alpha on `up_clause`
     up_res = reduce(up_clause);
     switch (up_res) {
@@ -265,7 +267,7 @@ static int unit_prop(srid_t **hint_ptr, srid_t *hints_end, ullong gen) {
   return 0;
 }
 
-// Returns `1` if the expected number of RAT clauses was checked, 0 otherwise.
+// Returns `1` if the expected number of clauses was checked, `0` otherwise.
 static int check_only_hints(srid_t *hints_iter, srid_t *hints_end, int pivot) {
   logv(LINE_AND_ID_FMT "Checking only the RAT hints",
     get_line_id_for_line_num(current_line),
@@ -276,7 +278,9 @@ static int check_only_hints(srid_t *hints_iter, srid_t *hints_end, int pivot) {
   srid_t max_clause = -1; // Assume increasing hint groups
   while (hints_iter < hints_end) {
     srid_t c = FROM_RAT_HINT(*hints_iter);
-    FATAL_ERR_IF(c <= max_clause, "Not increasing IDs");
+    
+    // Return early if the RAT hints are not increasing (to do the full check)
+    if (c <= max_clause) return 0;
     max_clause = c;
 
     switch (reduce_clause_under_pivot(c, pivot)) {
@@ -322,8 +326,10 @@ static int check_only_hints(srid_t *hints_iter, srid_t *hints_end, int pivot) {
 }
 
 // Checks only the RAT/PR/SR hints mentioned. Must call `assume_subst()` before.
-// Returns `1` if the expected number of RAT clauses was checked, 0 otherwise.
-static int check_only_hints2(srid_t *hints_iter, srid_t *hints_end) {
+// Returns `1` if the expected number of clauses was checked, `0` otherwise.
+// On return, the function might update `iter_ptr` to point to
+// either `hints_end` or the hint group for the candidate clause.
+static int check_only_hints2(srid_t **iter_ptr, srid_t *hints_end) {
   logv(LINE_AND_ID_FMT "Checking only negative hints",
     get_line_id_for_line_num(current_line),
     LINE_ID_FROM_LINE_NUM(current_line));
@@ -334,10 +340,21 @@ static int check_only_hints2(srid_t *hints_iter, srid_t *hints_end) {
   srid_t goal_occs = count_occs_for_subst(current_line, &lit_occ);
   srid_t occs = 0;
   srid_t max_clause = -1; // Assume increasing hint groups
+  srid_t cc_id = CLAUSE_ID_FROM_LINE_NUM(current_line);
+
+  srid_t *hints_iter = *iter_ptr;
   while (hints_iter < hints_end) {
     srid_t c = FROM_RAT_HINT(*hints_iter);
-    FATAL_ERR_IF(c <= max_clause, "Not increasing IDs");
+      
+    // Return early if the RAT hints are not increasing (to do the full check)
+    if (c <= max_clause) return 0;
     max_clause = c;
+
+    // In PR/SR proofs, the candidate clause can appear as a RAT hint,
+    // but only if the witness reduces or doesn't satisfy the clause.
+    // In this case, we let the caller check the candidate's PR/SR property.
+    // (Note that the candidate's occurrences haven't been added to `occs` yet)
+    if (c == cc_id) break;
 
     switch (reduce_clause_under_subst_with_occs(c, &occs)) {
       case NOT_REDUCED:
@@ -357,8 +374,7 @@ static int check_only_hints2(srid_t *hints_iter, srid_t *hints_end) {
         if (neg_res == SATISFIED_OR_MUL) {
           SKIP_REMAINING_UP_HINTS(hints_iter, hints_end);
         } else {
-          if (unit_prop(&hints_iter, hints_end, alpha_generation)
-              != CONTRADICTION) {
+          if (unit_prop(&hints_iter, hints_end, alpha_generation) != CONTRADICTION) {
             lsr_err_no_up_contradiction(c, *(hints_iter - 1));
           }
         }
@@ -381,6 +397,7 @@ static int check_only_hints2(srid_t *hints_iter, srid_t *hints_end) {
     }
   }
 
+  *iter_ptr = hints_iter;
   return (occs == goal_occs);
 }
 
@@ -487,7 +504,8 @@ static void check_line(void) {
   srid_t candidate_clause_id = CLAUSE_ID_FROM_LINE_NUM(current_line);
   int pivot = assume_negated_clause(candidate_clause_id, cc_gen);
 
-  srid_t *hints_iter = get_hints_start();
+  srid_t *hints_start = get_hints_start();
+  srid_t *hints_iter = hints_start;
   srid_t *hints_end = get_hints_end();
 
   // Now take non-RAT UP hints (if any) to extend alpha
@@ -519,8 +537,8 @@ static void check_line(void) {
     // If instead the witness is PR/SR, then we call a slightly slower function
     // that checks only the hints mentioned in the line.
     assume_subst(current_line);
-    if (check_only_hints2(hints_iter, hints_end)) {
-      goto finish_line;
+    if (check_only_hints2(&hints_iter, hints_end)) {
+      goto check_candidate_clause;
     }
   }
 
@@ -538,12 +556,13 @@ static void check_line(void) {
   // Now for each (not-deleted) clause, check that it is either:
   //   - Satisfied or not reduced by the witness
   //   - A reduced clause, whose hints derive contradiction
-  srid_t *hints_start = hints_iter;
+  hints_iter = hints_start;
   for (srid_t i = check_range.first_clause; i <= check_range.last_clause; i++) {
     if (is_clause_deleted(i)) continue;
     check_SR_clause(i, &hints_iter, hints_start, hints_end);
   }
 
+  check_candidate_clause:
   // We also check the candidate clause, since the witness might not satisfy it.
   // Crucially, the witness must reduce the clause in some way.
   // If no error is thrown, do an SR check like normal.
@@ -555,7 +574,7 @@ static void check_line(void) {
     TO_DIMACS_CLAUSE(candidate_clause_id));
   check_SR_clause(candidate_clause_id, &hints_iter, hints_start, hints_end);
 
-finish_line:
+  finish_line:
   alpha_generation = cc_gen; // Clear all unit propagations for this line
   if (new_clause_size == 0) {
     derived_empty_clause = 1;
@@ -579,6 +598,12 @@ static void check_proof(void) {
     if (line_type == ADDITION_LINE) {
       check_line();
     }
+  }
+
+  // The loop above stops once there are no more addition lines to process.
+  // But if we haven't yet derived UNSAT, we still need to check final dels.
+  if (!derived_empty_clause) {
+    process_trailing_deletions();
   }
 
   if (p_strategy == PS_STREAMING) {
