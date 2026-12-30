@@ -9,7 +9,6 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-#include <limits.h>
 
 #include "xmalloc.h"
 #include "global_data.h"
@@ -20,10 +19,10 @@
 #define IS_DELETED_CLAUSE(x)      ((x) & SRID_MSB)
 
 /** Removes the sign bit from the clause index value to remove deletion info. */
-#define CLAUSE_IDX(x)             ((x) & (~SRID_MSB))
+#define CLAUSE_IDX(x)             ((srid_t) ((x) & (~SRID_MSB)))
 
 /** Sets the sign bit for the clause index value to logically delete it. */
-#define DELETE_CLAUSE(x)          ((x) | SRID_MSB)
+#define DELETE_CLAUSE(x)          ((srid_t) ((x) | SRID_MSB))
 
 #define DELETION_GC_NUMER           (1)
 #define DELETION_GC_DENOM           (4)
@@ -204,6 +203,21 @@ void insert_lit(int lit) {
     subst_mappings = xrealloc(subst_mappings,
       alpha_subst_alloc_size * sizeof(int));
   }
+}
+
+/**
+ * @brief Inserts a literal into the current witness.
+ * 
+ * Throws an error if the literal's variable exceeds `max_var`.
+ * The `line_num` variable is used for debugging purposes only.
+ * 
+ * @param lit The 0-indexed, non-DIMACS literal to add to the witness.
+ */
+void insert_witness_lit(int lit, srid_t line_num) {
+  FATAL_ERR_IF(VAR_FROM_LIT(lit) > max_var,
+    "[line " SRID_FMT "] Var %d out of range.",
+    TO_DIMACS_LINE(line_num), VAR_FROM_LIT(lit));
+  ra_insert_int_elt(&witnesses, lit);
 }
 
 /** @brief Commits the current set of uncommitted literals to a new 
@@ -411,6 +425,7 @@ inline int sort_and_dedup_new_cnf_clause(void) {
 }
 
 // Sorts and deduplicates a new uncommitted SR clause.
+// Keeps the first literal (i.e., the pivot) in place and sorts the rest.
 // See `sort_and_dedup_new_clause()` in `global_data.c`.
 inline int sort_and_dedup_new_sr_clause(void) {
   return sort_and_dedup_new_clause(1);
@@ -467,51 +482,48 @@ static void add_fl_for_lit(int lit, lit_occ_t *lc, fl_clause_t *fl) {
   }
 }
 
+static inline void err_if_already_in_subst(int lit, srid_t line_num) {
+  FATAL_ERR_IF(subst_generations[VAR_FROM_LIT(lit)] == subst_generation,
+    "[line " SRID_FMT "] Literal %d in witness was already set.",
+    LINE_ID_FROM_LINE_NUM(line_num), TO_DIMACS_LIT(lit));
+}
+
 /**
  * @brief Moves the substitution mappings into `subst`.
  * 
  * @param line_id The 0-indexed line ID of the substitution witness.
  *  If the parsing strategy is `PS_EAGER`, this ID corresponds to the
  *  range array index in `witnesses`. Otherwise, the line ID is ignored.
- 
  */
 void assume_subst(srid_t line_num) {
-  int *witness_iter = get_witness_start(line_num);
-  int *witness_end = get_witness_end(line_num);
+  int *iter = get_witness_start(line_num);
+  int *end = get_witness_end(line_num);
+  int pivot = DEREF_AND_INC(iter);
+  set_mapping_for_subst(pivot, SUBST_TT);
 
-  int seen_pivot_divider = 0;
-  int pivot = witness_iter[0];
+  // PR portion: set each literal to true
+  while (iter < end) {
+    int lit = DEREF_AND_INC(iter);
+    if (lit == WITNESS_TERM) return;
+    if (lit == pivot) break;
+    err_if_already_in_subst(lit, line_num);
+    set_mapping_for_subst(lit, SUBST_TT);
+  }
+
   int pivot_var = VAR_FROM_LIT(pivot);
 
-  set_mapping_for_subst(pivot, SUBST_TT);
-  witness_iter++; // Move the iterator past the pivot
+  // SR portion: map each literal l -> m
+  while (iter < end) {
+    int lit = DEREF_AND_INC(iter);
+    if (lit == WITNESS_TERM) return;
+    int mapped_lit = DEREF_AND_INC(iter);
 
-  // For all other literals l in the witness:
-  // 1. Check that VAR(l) hasn't been set in `subst` yet
-  // 2. Set its mapping
-  for (; witness_iter < witness_end; witness_iter++) {
-    int lit = *witness_iter;
-    if (lit == WITNESS_TERM) break;
-    int var = VAR_FROM_LIT(lit);
-
-    // Error if we have already set a variable in the substitution.
-    // This ensures no variable appears twice.
-    // Note that the pivot can be re-set in the substitution portion
-    FATAL_ERR_IF(subst_generations[var] == subst_generation && var != pivot_var,
-      "[line " SRID_FMT "] Literal %d in witness was already set.",
-      LINE_ID_FROM_LINE_NUM(line_num), TO_DIMACS_LIT(lit));
-
-    if (!seen_pivot_divider) {
-      if (lit == pivot) {
-        seen_pivot_divider = 1; // Skip the pivot divider
-      } else {
-        set_mapping_for_subst(lit, SUBST_TT);
-      }
-    } else {
-      witness_iter++;
-      int mapped_lit = *witness_iter;
-      set_mapping_for_subst(lit, mapped_lit);
+    // Special case: only the pivot is allowed to re-map itself.
+    if (VAR_FROM_LIT(lit) != pivot_var) {
+      err_if_already_in_subst(lit, line_num);
     }
+
+    set_mapping_for_subst(lit, mapped_lit);
   }
 }
 
@@ -544,70 +556,87 @@ void get_fl_clause_for_subst(srid_t line_num, lit_occ_t *lc, fl_clause_t *fl) {
   fl->first_clause = CLAUSE_ID_FROM_LINE_NUM(line_num) - 1;
   fl->last_clause = 0;
 
-  int *witness_iter = get_witness_start(line_num);
-  int *witness_end = get_witness_end(line_num);
+  int *iter = get_witness_start(line_num);
+  int *end = get_witness_end(line_num);
+  int pivot = DEREF_AND_INC(iter);
+  int pivot_fl_to_add = 1; // By default, the pivot is mapped to TT
 
-  int seen_pivot_divider = 0;
-  int pivot = witness_iter[0];
-  int pivot_var = VAR_FROM_LIT(pivot);
+  // PR portion: only clauses containing the negated literal are reduced
+  while (iter < end) {
+    int lit = DEREF_AND_INC(iter);
+    if (lit == WITNESS_TERM) goto add_pivot;
+    if (lit == pivot) break;
+    add_fl_for_lit(NEGATE_LIT(lit), lc, fl);
+  }
 
-  add_fl_for_lit(NEGATE_LIT(pivot), lc, fl);
-  witness_iter++;
-
-  for (; witness_iter < witness_end; witness_iter++) {
-    int lit = *witness_iter;
+  // SR portion: clauses containing the literal or its negation are reduced
+  while (iter < end) {
+    int lit = DEREF_AND_INC(iter);
     if (lit == WITNESS_TERM) break;
-    int neg_lit = NEGATE_LIT(lit);
+    iter++; // Skip the mapped literal
 
-    if (!seen_pivot_divider) {
-      if (lit == pivot) {
-        seen_pivot_divider = 1;
+    // Special case: record the mapping for the pivot
+    if (VAR_FROM_LIT(lit) == VAR_FROM_LIT(pivot)) {
+      if (lit == iter[-1]) { // Note the `iter++` above
+        pivot_fl_to_add = 0; // Mapped to itself, no effect
       } else {
-        add_fl_for_lit(neg_lit, lc, fl);
+        pivot_fl_to_add = 2; // Mapped to a distinct literal
       }
     } else {
-      witness_iter++;
       add_fl_for_lit(lit, lc, fl);
-      add_fl_for_lit(neg_lit, lc, fl);
+      add_fl_for_lit(NEGATE_LIT(lit), lc, fl);
     }
+  }
+
+  add_pivot:
+  // Handle the pivot's contribution, depending on its mapping.
+  // If the pivot is mapped to itself, then it has no effect on clauses.
+  switch (pivot_fl_to_add) {
+    case 2: add_fl_for_lit(pivot, lc, fl); // Fallthrough
+    case 1: add_fl_for_lit(NEGATE_LIT(pivot), lc, fl); break;
+    default: break;
   }
 }
 
-
 srid_t count_occs_for_subst(srid_t line_num, lit_occ_t *lc) {
-  int *witness_iter = get_witness_start(line_num);
-  int *witness_end = get_witness_end(line_num);
+  int *iter = get_witness_start(line_num);
+  int *end = get_witness_end(line_num);
+  int pivot = DEREF_AND_INC(iter);
+  int pivot_occ_to_add = 1; // By default, the pivot is mapped to TT
+  srid_t occs = 0; // Add the pivot's occurrences at the end
 
-  int occs = 0;
-  int seen_pivot_divider = 0; // 1 for seen, 2 for ignore occs
-  int pivot = witness_iter[0];
-  witness_iter++; // Skip pivot, add its occurrences at the end
+  // PR portion: only clauses containing the negated literal are reduced
+  while (iter < end) {
+    int lit = DEREF_AND_INC(iter);
+    if (lit == WITNESS_TERM) goto add_pivot;
+    if (lit == pivot) break;
+    occs += get_lit_occurrences(lc, NEGATE_LIT(lit));
+  }
 
-  for (; witness_iter < witness_end; witness_iter++) {
-    int lit = *witness_iter;
+  // SR portion: clauses containing the literal or its negation are reduced
+  while (iter < end) {
+    int lit = DEREF_AND_INC(iter);
     if (lit == WITNESS_TERM) break;
-    int neg_lit = NEGATE_LIT(lit);
+    int mapped_lit = DEREF_AND_INC(iter);
 
-    if (!seen_pivot_divider) {
-      if (lit == pivot) {
-        seen_pivot_divider = 1;
+    // Special case: the pivot
+    if (VAR_FROM_LIT(lit) == VAR_FROM_LIT(pivot)) {
+      if (lit == mapped_lit) {
+        pivot_occ_to_add = 0; // Mapped to itself, no effect
       } else {
-        occs += get_lit_occurrences(lc, neg_lit);
+        pivot_occ_to_add = 2; // Mapped to a distinct literal
       }
-    } else {
-      witness_iter++;
-      int mapped_lit = *witness_iter;
-      if (lit == pivot && mapped_lit == pivot) {
-        seen_pivot_divider = 2;
-      } else if (lit != mapped_lit) {
-        occs += get_lit_occurrences(lc, lit);
-        occs += get_lit_occurrences(lc, neg_lit);  
-      }
+    } else if (lit != mapped_lit) {
+      occs += get_lit_occurrences(lc, lit);
+      occs += get_lit_occurrences(lc, NEGATE_LIT(lit));
     }
   }
 
-  if (seen_pivot_divider != 2) {
-    occs += get_lit_occurrences(lc, NEGATE_LIT(pivot));
+  add_pivot:
+  switch (pivot_occ_to_add) {
+    case 2: occs += get_lit_occurrences(lc, pivot); // Fallthrough
+    case 1: occs += get_lit_occurrences(lc, NEGATE_LIT(pivot)); break;
+    default: break;
   }
 
   return occs;

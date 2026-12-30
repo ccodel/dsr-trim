@@ -13,7 +13,7 @@
 #include "logger.h"
 #include "xmalloc.h"
 
-#define BITMASK_ONE           (1L)
+#define BITMASK_ONE           ((BITMASK_UNIT) 1)
 #define SIZEOF_UNIT           (sizeof(BITMASK_UNIT))
 #define NUM_BITS_IN_UNIT      (SIZEOF_UNIT * 8)
 

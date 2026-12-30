@@ -26,9 +26,14 @@
 #define SET_MAX_RIGHT(x, y)   SET_MAX(y, y, x)
 #endif
 
+// Dereferences the pointer and then increments it.
+#define DEREF_AND_INC(p)      (*(p)++)
+
 #ifndef MSB
-#define MSB32                     (1  << 31)
-#define MSB64                     (1L << 63)
+// These are unsigned because shifting a 1 into the MSB bit of a signed integer
+// is undefined. Cast them back before comparing them to signed values.
+#define MSB32                     (1U   << 31)
+#define MSB64                     (1ULL << 63)
 
 #define INT_SET_BIT(s)            (1  << (s))
 #define LONG_SET_BIT(s)           (1L << (s))

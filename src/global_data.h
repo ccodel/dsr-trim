@@ -10,7 +10,6 @@
 #define _GLOBAL_DATA_H_
 
 #include <stdlib.h>
-#include <stdio.h>
 #include <limits.h>
 
 #include "global_types.h"
@@ -236,6 +235,7 @@ void print_proof_checking_result(void);
 int peval_clause_under_alpha(srid_t clause_index);
 
 void insert_lit(int lit);
+void insert_witness_lit(int lit, srid_t line_num);
 
 void commit_clause(void);
 void commit_and_delete_clause(void);
@@ -298,10 +298,10 @@ static inline uint get_clause_size(srid_t clause_index);
 #define IS_DELETED_CLAUSE(x)      ((x) & SRID_MSB)
 
 /** Removes the sign bit from the clause index value to remove deletion info. */
-#define CLAUSE_IDX(x)             ((x) & (~SRID_MSB))
+#define CLAUSE_IDX(x)             ((srid_t) ((x) & (~SRID_MSB)))
 
 /** Sets the sign bit for the clause index value to logically delete it. */
-#define DELETE_CLAUSE(x)          ((x) | SRID_MSB)
+#define DELETE_CLAUSE(x)          ((srid_t) ((x) | SRID_MSB))
 
 /*
  * The accessors below are defined here, rather than in `global_data.c`, so

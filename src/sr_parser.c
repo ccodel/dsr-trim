@@ -6,90 +6,82 @@
  * @date 2024-02-19
  */
 
-#include <stdlib.h>
 #include <stdio.h>
-#include <limits.h>
 
 #include "global_data.h"
 #include "global_parsing.h"
 #include "range_array.h"
-#include "xmalloc.h"
 #include "sr_parser.h"
 #include "logger.h"
 
 ////////////////////////////////////////////////////////////////////////////////
 
 void parse_sr_clause_and_witness(FILE *f, srid_t line_num) {
+  // Reset the witness, keeping previously parsed ones if applicable
   if (p_strategy == PS_EAGER) {
     ra_commit_empty_ranges_until(&witnesses, line_num);
   } else {
     ra_reset(&witnesses);
   }
 
-  new_clause_size = 0;
-  int res, num_times_found_pivot = 0;
-  int token, pivot, prev_lit, lit = -1;
-  int subst_pair_incomplete = 0;
-  uint num_witness_atoms_parsed = 0;
+  new_clause_size = 0; // Reset this global variable
 
-  // Read the SR clause and witness until a 0 is read
+  // Parse a single literal and see if we have the empty clause
+  int token = read_lit(f);
+  if (token == 0) goto commit_and_return; // Go to the end of the function
+  int pivot = FROM_DIMACS_LIT(token);
+  insert_lit(pivot);
+
+  // Read the rest of the clause, until we see a 0 or the pivot
   while ((token = read_lit(f)) != 0) {
-    prev_lit = lit;
-    lit = FROM_DIMACS_LIT(token);
-
-    if (num_times_found_pivot == 0) {
-      pivot = lit; // First lit in a nonempty clause is the pivot
-      num_times_found_pivot++;
-    } else if (lit == pivot) {
-      num_times_found_pivot++;
-      if (num_times_found_pivot == 3) {
-        // The occurrence of the pivot acts as a separator
-        // Add it to the witness, but account for a now incomplete "pair"
-        subst_pair_incomplete = !subst_pair_incomplete;
-        prev_lit = -1;
-      }
-    }
-
-    switch (num_times_found_pivot) {
-      case 1: // We're reading the clause
-        insert_lit(lit);
-        break;
-      default: // We're reading the substitution part of the witness
-        // Only the pivot is allowed to map to itself
-        FATAL_ERR_IF(subst_pair_incomplete && prev_lit == lit
-          && VAR_FROM_LIT(lit) != VAR_FROM_LIT(pivot),
-          "[line " SRID_FMT "] Witness maps literal %d to itself",
-          TO_DIMACS_LINE(line_num), TO_DIMACS_LIT(lit));
-        subst_pair_incomplete = !subst_pair_incomplete;
-      case 2:  // We're reading the witness (waterfalls from above)
-        FATAL_ERR_IF(VAR_FROM_LIT(lit) > max_var,
-          "[line " SRID_FMT "] Var %d out of range.",
-          TO_DIMACS_LINE(line_num), VAR_FROM_LIT(lit));
-        FATAL_ERR_IF(num_times_found_pivot == 2 && lit == NEGATE_LIT(pivot),
-          "[line " SRID_FMT "] "
-          "In the PR part of the witness, the pivot %d maps to FF",
-          TO_DIMACS_LINE(line_num), TO_DIMACS_LIT(pivot));
-        num_witness_atoms_parsed++;
-        ra_insert_int_elt(&witnesses, lit);
-        break;
-    }
+    int lit = FROM_DIMACS_LIT(token);
+    if (lit == pivot) break;
+    insert_lit(lit);
   }
 
-  FATAL_ERR_IF(subst_pair_incomplete,
-    "[line " SRID_FMT "] Missing half of subst map.", TO_DIMACS_LINE(line_num));
+  // Always record the original pivot for a non-empty clause
+  insert_witness_lit(pivot, line_num);
 
-  // Because the witness might get minimized, we add the witness terminator
-  if (num_witness_atoms_parsed > 0) {
+  // Parse the rest of the witness, if we read the pivot again
+  if (token != 0) {
+    // First phase: the PR (TT/FF) portion
+    while ((token = read_lit(f)) != 0) {
+      int lit = FROM_DIMACS_LIT(token);
+      insert_witness_lit(lit, line_num);
+      if (lit == pivot) break;
+      FATAL_ERR_IF(lit == NEGATE_LIT(pivot), "[line " SRID_FMT "] "
+        "In the PR part of the witness, the pivot %d maps to FF",
+        TO_DIMACS_LINE(line_num), TO_DIMACS_LIT(pivot));
+    }
+
+    if (token == 0) goto cap_off_the_witness; // Skip over the SR portion
+
+    // Second phase: the SR (l -> m) portion
+    while ((token = read_lit(f)) != 0) {
+      int lit = FROM_DIMACS_LIT(token);
+      // TODO: throw an error if the literal is negated (and not the pivot)
+
+      // Read the mapped literal
+      token = read_lit(f);
+      FATAL_ERR_IF(token == 0, "[line " SRID_FMT "] "
+        "In the SR part of the witness, the mapping is missing for %d",
+        TO_DIMACS_LINE(line_num), TO_DIMACS_LIT(lit));
+      int mapped_lit = FROM_DIMACS_LIT(token);
+
+      // Design choice: throw an error if the literals match.
+      // This helps ensure that witnesses are properly formed and minimal.
+      // Special case: the pivot is allowed to map to itself.
+      FATAL_ERR_IF(lit == mapped_lit && VAR_FROM_LIT(lit) != VAR_FROM_LIT(pivot),
+        "[line " SRID_FMT "] Witness maps literal %d to itself",
+        TO_DIMACS_LINE(line_num), TO_DIMACS_LIT(lit));
+
+      insert_witness_lit(lit, line_num);
+      insert_witness_lit(mapped_lit, line_num);
+    }
+
+    cap_off_the_witness:
+    // Because the witness might get minimized later, explicitly mark the end.
     ra_insert_int_elt(&witnesses, WITNESS_TERM);
-  } else if (num_times_found_pivot > 0) {
-    /*
-      Since `num_witness_atoms_parsed == 0`, meaning the witness is empty,
-      we know that the clause cannot be empty and must be UP or DRAT.
-      In the case of DRAT, we need to store the pivot, since the literals
-      might get re-ordered by the watch pointers during backwards checking
-      in dsr-trim.
-    */
-    ra_insert_int_elt(&witnesses, pivot);
   }
 
   // Put the SR clause in "standard form" and check for tautology
@@ -97,6 +89,7 @@ void parse_sr_clause_and_witness(FILE *f, srid_t line_num) {
   FATAL_ERR_IF(is_taut, "[line " SRID_FMT "] The SR clause is a tautology.",
     TO_DIMACS_LINE(line_num));
 
+  commit_and_return:
   // Officially add both the SR clause and its witness to the data structures
   commit_clause();
   ra_commit_range(&witnesses);

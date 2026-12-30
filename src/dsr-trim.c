@@ -107,9 +107,9 @@ Potential optimizations:
  */
 #define ASSUMED_GEN  (GLOBAL_GEN - GEN_INC)
 
-#define MARK_USER_DEL_LUI(x)       ((x) | SRID_MSB)
+#define MARK_USER_DEL_LUI(x)       ((srid_t) ((x) | SRID_MSB))
 #define IS_USER_DEL_LUI(x)         (((x) & SRID_MSB) && ((x) != -1))
-#define LUI_FROM_USER_DEL_LUI(x)   ((x) & (~SRID_MSB))
+#define LUI_FROM_USER_DEL_LUI(x)   ((srid_t) ((x) & (~SRID_MSB)))
 #define IS_UNUSED_LUI(x)           ((x) & SRID_MSB)
 #define IS_USED_LUI(x)             (!IS_UNUSED_LUI(x))
 
@@ -1057,82 +1057,67 @@ static void print_clause(srid_t clause_id) {
   }
 }
 
-/** @brief Prints the current SR witness to the LSR proof file.
- * 
- *  TODO update docs. 
- */
+/** @brief Prints the current SR witness to the LSR proof file. */
 static void print_witness(srid_t line_num) {
   int *witness_start = get_witness_start(line_num);
   int *witness_end = get_witness_end(line_num);
   int witness_size = (int) (witness_end - witness_start);
 
-  // Don't print a witness if there isn't one (0) or if it's trivial (1)
-  // TODO: This doesn't catch cases where the pivot might get mapped to TT/FF
-  // in the substitution portion, so the "computed size" is different than size
+  // Don't print a witness if it is trivial
   if (witness_size <= 1) return;
 
   /* 
    * Because witness minimization might map literals to true/false that are in
-   * the "substitution portion", we do a two-pass over that part to first print
+   * the "substitution portion," we do a two-pass over that part to first print
    * any true/false mapped literals, and then the non-trivial mappings.
    */
 
-  int *mappings_start = NULL;
-  int seen_pivot_divider = 0;
-  int num_skipped_mapped_lits = 0;
-
   int *iter = witness_start;
-  int pivot = *iter;
+  int pivot = DEREF_AND_INC(iter);
+  int num_skipped_mapped_lits = 0;
   write_lit(lsr_file, TO_DIMACS_LIT(pivot));
-  iter++;
 
-  // Pass for true-false mappings
-  for (; iter < witness_end; iter++) {
-    int lit = *iter;
+  // PR portion: print every literal
+  while (iter < witness_end) {
+    int lit = DEREF_AND_INC(iter);
+    if (lit == WITNESS_TERM) return;
+    if (lit == pivot) break;
+    write_lit(lsr_file, TO_DIMACS_LIT(lit));
+  }
+
+  // SR portion, first pass: print the true/false mappings
+  int *mappings_start = iter;
+  while (iter < witness_end) {
+    int lit = DEREF_AND_INC(iter);
     if (lit == WITNESS_TERM) {
-      witness_end = iter;
+      witness_end = iter - 1; // Stop the second pass at the terminator (excl.)
       break;
     }
+    int mapped_lit = DEREF_AND_INC(iter);
 
-    if (!seen_pivot_divider) {
-      // When we see the pivot again, the subst mappings start after it
-      if (lit == pivot) {
-        seen_pivot_divider = 1;
-        mappings_start = iter + 1;
-      } else {
-        write_lit(lsr_file, TO_DIMACS_LIT(lit));
-      }
-    } else {
-      iter++;
-      int mapped_lit = *iter;
-      switch (mapped_lit) {
-        case SUBST_FF:
-          lit = NEGATE_LIT(lit);
-        case SUBST_TT: // fallthrough
-          /* If we encounter the pivot at this point, it must be mapped to TT.
-           * (See `find_new_pivot_for_witness()`.)
-           * Since we have already printed the pivot, we must skip it here.
-           */
-          if (lit != pivot) {
-            write_lit(lsr_file, TO_DIMACS_LIT(lit));
-          }
-          break;
-        default: num_skipped_mapped_lits++;
-      }
+    switch (mapped_lit) {
+      case SUBST_FF:
+        lit = NEGATE_LIT(lit);
+      case SUBST_TT: // fallthrough
+        // The pivot is automatically set to true in the PR portion, so skip it
+        if (VAR_FROM_LIT(lit) != VAR_FROM_LIT(pivot)) {
+          write_lit(lsr_file, TO_DIMACS_LIT(lit));
+        }
+        break;
+      default: num_skipped_mapped_lits++;
     }
   }
 
-  // Don't print any substitution portion if there aren't any mapped lits
+  // We're done if there aren't any SR mappings
   if (num_skipped_mapped_lits == 0) return;
 
-  // Write the pivot separator before the mapped literals section
-  write_lit(lsr_file, TO_DIMACS_LIT(pivot));
+  // SR portion, second pass: print the non-trivial mappings
+  write_lit(lsr_file, TO_DIMACS_LIT(pivot)); // Separator
+  iter = mappings_start;
+  while (iter < witness_end) {
+    int lit = DEREF_AND_INC(iter);
+    int mapped_lit = DEREF_AND_INC(iter);
 
-  // Second pass, starting at the mappings
-  for (iter = mappings_start; iter < witness_end; iter++) {
-    int lit = *iter;
-    iter++;
-    int mapped_lit = *iter;
     switch (mapped_lit) {
       case SUBST_TT: break;
       case SUBST_FF: break;
@@ -2349,260 +2334,93 @@ static void print_stored_lsr_proof(void) {
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
- * @brief Minimizes the witness and checks its consistency. Must be called
- *  after assuming the negation of the candidate clause and doing UP.
+ * @brief Minimizes the witness in place. Must be called after assuming
+ *  the negation of the candidate clause and doing UP, and before calling
+ *  `assume_subst()`.
  * 
- * Any witness literal l set to true that is also set to true in alpha after
- * assuming the negation of the candidate clause and doing UP can be omitted.
- * This is because any clause satisfied by l will then generate contradiction
- * with alpha (alpha satisfies it), and any clause containing -l will, when
- * its negation is assumed for RAT checking, have no effect on alpha,
- * now that it contains -l after omitting l from the witness.
+ * The witness provided in the SR proof might have redundant literal mappings,
+ * in the sense that their effect on proof checking is handled by the units
+ * learned during unit propagation. By removing these redundant mappings,
+ * we can minimize the set of formula clauses checked in `check_dsr_line()`,
+ * which not only speeds up proof checking but also minimizes the size
+ * of the emitted proof.
  * 
- * In addition, any literal l -> m in the substitution portion, with m set to
- * either true or false in alpha, can instead be mapped to m's truth value.
- * The reason this is allowed is similar to the above: any clause containing l
- * will contain m after the substitution, and m's truth value in alpha causes
- * the same overall effect as mapping l to m's truth value directly when
- * evaluating the clause under the substitution and doing RAT checking.
+ * Literals are redundant in two cases: in the PR portion when `l` is set
+ * to true in both the witness and in the current truth assignment (alpha);
+ * and in the SR portion when `l` maps to `m`, and `m` is set to the same
+ * truth value as `l` under alpha.
  * 
- * Minimization is done by a single loop over the witness. Unnecessary literals
- * l -> T/F are removed, and any l -> m in the substitution portion with
- * m -> T/F in alpha are set to l -> T/F. If l -> m is set to l -> T/F, we 
- * then check whether l can be removed using the same logic as before.
- * Removals are handled with an increasing "write pointer" that allows the
- * rest of the substitution to be shifted to fill in the holes.
+ * These mappings are redundant because any clause containing `l`, which was
+ * once satisfied by the witness, now contain `l` when reduced by the witness.
+ * But then assuming its negation for RAT/SR checking causes a trivial
+ * refutation with `alpha`, since it also contains `l`. Similarly, if `l -> m`,
+ * and `alpha(m)` is true or false, then this has the same effect as directly
+ * mapping `l -> alpha(m)`, and then we can simplify as before.
  * 
- * Before returning, the global variable `witness_size` is set appropriately.
- * 
- * Note that l -> m set to l -> T/F stays in the substitution portion.
- * Printing must handle this case with a two-pass over the substitution portion.
- * 
- * A note on design:
- * We choose to do minimization this way because otherwise, careful bookkeeping
- * would have to be performed to shuffle the direct-mapped and subst mapped
- * portions around. Alternatively, we could use two separate arrays, but that
- * is bad for locality, and the witness is not usually minimized (that much).
- * 
- * @return 1 if a new pivot must be found, 0 otherwise.
+ * Note that when we remap l -> m to l -> TT/FF, the mapping stays in the SR
+ * portion of the witness. Printing must carefully handle this case.
+ *
+ * Throughout, we must treat the pivot as a special case. Since it always
+ * appears in the PR portion of the witness, it is set to true by default.
+ * Since the pivot has a special role in defining the witness, if we wish
+ * to set the pivot to false, we instead map it back to itself in the SR
+ * portion, and let `alpha` handle its truth value. 
  */
-static int minimize_witness(void) {
-  int *witness_iter = get_witness_start(current_line);
+static void minimize_witness(void) {
+  int *iter = get_witness_start(current_line);
   int *witness_end = get_witness_end(current_line);
- 
-  if (witness_iter + 1 >= witness_end) return 0;
+  int pivot = DEREF_AND_INC(iter);
+  int *write_iter = iter;
 
-  int pivot = witness_iter[0];
-  witness_iter++; // Skip the pivot
-  int *write_iter = witness_iter;
+  // PR portion: keep literals that alpha sets to FF or UNASSIGNED
+  while (iter < witness_end) {
+    int lit = DEREF_AND_INC(iter);
+    if (lit == WITNESS_TERM) goto cap_off_the_witness;
+    if (lit == pivot) {
+      DEREF_AND_INC(write_iter) = lit; // Keep the separator
+      break;
+    }
 
-  int found_pivot_divider = 0;
-  int must_find_new_pivot = 0;
-  int iter_inc = 1;
+    // We discard literals with alpha(lit) == w(lit) == TT here
+    if (peval_lit_under_alpha(lit) == TT) continue;
+    DEREF_AND_INC(write_iter) = lit;
+  }
 
-  while (witness_iter < witness_end) {
-    int lit = *witness_iter;
+  // SR portion (l -> m): remap m to alpha(m), then omit
+  while (iter < witness_end) {
+    int lit = DEREF_AND_INC(iter);
     if (lit == WITNESS_TERM) break;
+    int mapped_lit = DEREF_AND_INC(iter);
+    peval_t mapped_alpha = peval_lit_under_alpha(mapped_lit);
 
-    // If the literal is good to keep, then we write it to `write_iter`    
-    int keep_lit = 1;
-
-    if (!found_pivot_divider && lit == pivot) {
-      // This lit is the separator - skip to just writing it down
-      goto write_lit_at_write_iter;
-    }
-
-    // Store what the literal is mapped to under alpha and the subst witness
-    peval_t lit_alpha = peval_lit_under_alpha(lit);
-    peval_t lit_subst = (!found_pivot_divider) ? TT : UNASSIGNED;
-
-    // If we are in the substitution portion, check the truth value of `m`
-    if (found_pivot_divider) {
-      int mapped_lit = witness_iter[1];
-      switch ((lit_subst = peval_lit_under_alpha(mapped_lit))) {
-        case FF: witness_iter[1] = SUBST_FF; break;
-        case TT: witness_iter[1] = SUBST_TT; break;
-        default: break;
-      }
-
-      /* 
-       * In most cases, (l -> m) undergoes normal minimization.
-       * However, we can (extremely rarely) end up in the situation where
-       * the pivot `p` is minimized to FF. Because we do not want to repeat
-       * `p` in the TT/FF mappings to encode that it should be mapped to FF,
-       * there is no way for the pivot to be both the pivot and to be mapped
-       * to FF. So we need to find a new pivot.
-       * 
-       * We know that there must be a replacement pivot because the witness
-       * cannot set the entire clause to false - otherwise the SR check would
-       * fail. So there is at least one literal that is mapped to something
-       * other than FF (whether that's TT or a map, that's okay). We use
-       * that literal as the pivot.
-       * 
-       * It is more efficient to look for this literal after calling
-       * `assume_subst()` in `check_dsr_line()`, so we only return that we
-       * `must_find_new_pivot`, and then we call `find_new_pivot()`.
-       * 
-       * Note that we disallow the negation of the pivot to appear in the
-       * PR section of the witness (see `sr_parser.c`). So after adjusting
-       * for the correct sign, we see if the new mapping for the pivot
-       * is FF. If so, we set `must_find_new_pivot` to 1.
-       */
-      if (VAR_FROM_LIT(lit) == VAR_FROM_LIT(pivot) && lit_subst != UNASSIGNED) {
-        if ((lit_subst ^ IS_NEG_LIT(pivot)) == FF) {
-          logv(LINE_FMT "We must find a new pivot: %d",
-            TO_DIMACS_LINE(current_line), TO_DIMACS_LIT(pivot));
-          must_find_new_pivot = 1;
-          // We *do* keep this "redundant" literal (TODO document why later)
+    // We can only skip mappings that have nontrivial alpha truth values
+    if (mapped_alpha != UNASSIGNED) {
+      // Special case: the pivot
+      if (VAR_FROM_LIT(lit) == VAR_FROM_LIT(pivot)) {
+        // A pivot that maps to TT is ignored, since the PR portion does this.
+        // A pivot that maps to FF is mapped back to itself.
+        //   (TODO: Find a new pivot, but this adds complexity)
+        int is_pivot_true = (lit != pivot) ^ (mapped_alpha == TT);
+        if (is_pivot_true) {
+          continue;
+        } else {
+          lit = mapped_lit = pivot;
         }
-      }
-    }
-
-    // Now compare the truth value of l in the substitution and alpha
-    // TODO: Brittle negation, based on hard-coded values of peval_t.
-    if (lit_alpha != UNASSIGNED) {
-      if (lit_alpha == lit_subst) {
-        logv(LINE_FMT "Redundant witness literal %d (idx %d)",
-          TO_DIMACS_LINE(current_line), TO_DIMACS_LIT(lit),
-          (int) (witness_iter - get_witness_start(current_line)));
-        keep_lit = 0;
-      }
-    }
-
-    // Overwrite bad literals as we find good literals
-    write_lit_at_write_iter:;
-
-    if (keep_lit) {
-      if (write_iter != witness_iter) {
-        *write_iter = lit;
-
-        // Write down the mapped literal if we've seen the pivot separator
-        if (found_pivot_divider) {
-          write_iter[1] = witness_iter[1];
-        }
-      }
-    
-      write_iter += iter_inc;
-    }
-      
-    witness_iter += iter_inc;
-
-    // Update if we just wrote the separator
-    // We need to do this after incrementing the pointers
-    if (!found_pivot_divider && lit == pivot) {
-      found_pivot_divider = 1;
-      iter_inc = 2;
-    }
-  }
-
-  // Write a new witness terminating element if we shrank the witness
-  if (write_iter != witness_iter) {
-    *write_iter = WITNESS_TERM;
-  }
-
-  return must_find_new_pivot;
-}
-
-/**
- * @brief Only called when the pivot maps to false under `minimize_witness()`.
- * 
- * Move the pivot to the TT/FF-mapped portion of the witness, then
- * evaluate the candidate clause against the already-assumed substitution
- * for any literal that is not mapped to FF.
- * 
- * Must be called after calling `assume_subst()`.
- * 
- * @param cc_index The clause ID for the candidate clause.
- */
-static void find_new_pivot_for_witness(srid_t cc_index) {
-  int *clause_iter = get_clause_start_unsafe(cc_index);
-  int *clause_end = get_clause_end(cc_index);
-
-  // Find a non-FF literal under the witness
-  // Ideally, we find a TT literal, but a mapped literal will do
-  int new_pivot = -1;
-  int pivot_is_tt = 0;
-  for (; clause_iter < clause_end && !pivot_is_tt; clause_iter++) {
-    int lit = *clause_iter;
-    int mapped_lit = map_lit_under_subst(lit);
-    switch (mapped_lit) {
-      case SUBST_FF: break;
-      case SUBST_TT:
-        pivot_is_tt = 1;
-      default: // waterfalls from above
-        new_pivot = lit;
-        break;
-    }
-  }
-
-  FATAL_ERR_IF(new_pivot == -1, "Cound not find a new pivot!");
-
-  /* 
-   * The pivot *must* have a (l -> TT/FF) mapping in the SR portion of the
-   * witness, because otherwise it gets mapped to TT in the PR portion,
-   * and we would not have ended up in this situation. Since we are replacing
-   * the pivot with a new pivot, it's okay to leave this mapping in the
-   * witness, as printing the line will take care of it for us.
-   * 
-   * We need to replace the first pivot and the separator with `new_pivot`
-   * 
-   * If `new_pivot` is in the PR portion, then there is no (new_pivot -> TT/FF)
-   * mapping in the SR portion, due to `assume_subst()`. We swap new_pivot
-   * and pivot in the PR portion, and return (after replacing the appearance
-   * of the pivot as a separator).
-   * 
-   * If `new_pivot` is in the SR portion, then either:
-   *   - it is mapped to TT (modulo the sign of `new_pivot`), and so its entry
-   *     needs to be erased/filled in with a later mapping-pair in the SR
-   *     portion (or the WITNESS_TERM needs to be moved back 2 slots, if
-   *     the mapping is at the end)
-   *   
-   *   - it is mapped to another literal. Here, we leave it alone, since it is
-   *     allowed to re-map the pivot only.
-   */
-  int *witness_iter = get_witness_start(current_line);
-  int *witness_end = get_witness_end(current_line);
-  int pivot = witness_iter[0];
-  witness_iter[0] = new_pivot;
-  witness_iter++;
-  
-  int witness_inc = 1; // If it equals 1, then we have not seen the separator
-  int encountered_new_pivot_mapping = 0;
-  for (; witness_iter < witness_end; witness_iter += witness_inc) {
-    int lit = *witness_iter;
-    if (lit == WITNESS_TERM) break;
-
-    if (lit == pivot && witness_inc == 1) {
-      *witness_iter = new_pivot;
-      witness_iter--; // The new increment will add this back
-      witness_inc = 2;
-      if (encountered_new_pivot_mapping) return;
-    } else if (lit == new_pivot) {
-      if (witness_inc == 1) {
-        // Replace with the old pivot
-        *witness_iter = pivot;
-        encountered_new_pivot_mapping = 1;
       } else {
-        // Swap the mapping with the one at the end of the witness
-        if (witness_iter + 2 < witness_end && witness_iter[2] != WITNESS_TERM) {
-          int *new_pivot_ptr = witness_iter;
-          
-          // Scan forward until the end or until WITNESS_TERM
-          do {
-            witness_iter += 2;
-          } while (witness_iter < witness_end && *witness_iter != WITNESS_TERM);
-
-          // Back up two slots, and put that mapping in the new pivot's spot
-          witness_iter -= 2;
-          new_pivot_ptr[0] = witness_iter[0];
-          new_pivot_ptr[1] = witness_iter[1];
-        }
-
-        *witness_iter = WITNESS_TERM; // Erase the previous new-pivot mapping
-        return;
+        // Omit if alpha(lit) agrees with the new truth value for `m`
+        if (peval_lit_under_alpha(lit) == mapped_alpha) continue;
+        mapped_lit = (mapped_alpha == TT) ? SUBST_TT : SUBST_FF;
       }
     }
+
+    DEREF_AND_INC(write_iter) = lit;
+    DEREF_AND_INC(write_iter) = mapped_lit;
   }
+
+  cap_off_the_witness:
+  // Don't cap a DRAT witness, which only has the pivot.
+  // Adding a fresh terminator ensures that the (smaller) witness terminates
+  if (write_iter < iter) *write_iter = WITNESS_TERM;
 }
 
 // Moves state from `GLOBAL_UP` -> `CANDIDATE_UP` -> `RAT_UP`.
@@ -3612,6 +3430,49 @@ static void collect_reduced_clauses(int lit) {
   }
 }
 
+// Marks in `bmask` every clause that might be reduced by the current witness.
+static void collect_clauses_reduced_by_witness(void) {
+  int *iter = get_witness_start(current_line);
+  int *witness_end = get_witness_end(current_line);
+  int pivot = DEREF_AND_INC(iter);
+  int pivot_clauses_to_collect = 1; // By default, pivot is mapped to TT
+
+  // PR portion: only clauses containing the negated literal are reduced
+  while (iter < witness_end) {
+    int lit = DEREF_AND_INC(iter);
+    if (lit == WITNESS_TERM) goto add_pivot_reduced_clauses;
+    if (lit == pivot) break;
+    collect_reduced_clauses(NEGATE_LIT(lit));
+  }
+
+  // SR portion: clauses containing the literal or its negation are reduced
+  while (iter < witness_end) {
+    int lit = DEREF_AND_INC(iter);
+    if (lit == WITNESS_TERM) break;
+    iter++; // Skip the mapped literal
+
+    // Special case: the pivot
+    if (VAR_FROM_LIT(lit) == VAR_FROM_LIT(pivot)) {
+      if (lit == iter[-1]) {          // Note the `iter++` above
+        pivot_clauses_to_collect = 0; // Pivot is mapped to itself
+      } else {
+        pivot_clauses_to_collect = 2; // Pivot is mapped to a distinct literal
+      }
+    } else {
+      collect_reduced_clauses(lit);
+      collect_reduced_clauses(NEGATE_LIT(lit));
+    }
+  }
+
+  add_pivot_reduced_clauses:
+  // Collect the clauses for the pivot (which might get mapped to itself)
+  switch (pivot_clauses_to_collect) {
+    case 2: collect_reduced_clauses(pivot); // fallthrough
+    case 1: collect_reduced_clauses(NEGATE_LIT(pivot)); break;
+    default: break;
+  }
+}
+
 static void check_dsr_line(void) {
   // We save the generation at the start of line checking so we can determine
   // which clauses are marked in the `dependency_markings` array.
@@ -3633,13 +3494,10 @@ static void check_dsr_line(void) {
     " but `-U` (i.e., RUP additions only) was specified.",
     TO_DIMACS_LINE(current_line), TO_DIMACS_CLAUSE(cc_index));
 
-  // Now we turn to RAT checking - minimize and assume the witness
+  // Now we turn to SR checking - minimize and assume the substitution witness
   max_RAT_line = MAX(max_RAT_line, current_line);
-  int must_find_new_pivot = minimize_witness();
+  minimize_witness();
   assume_subst(current_line);
-  if (must_find_new_pivot) {
-    find_new_pivot_for_witness(cc_index);
-  }
 
   if (get_witness_size(current_line) < 2) {
     num_drat_lines++;
@@ -3647,33 +3505,9 @@ static void check_dsr_line(void) {
     num_sr_lines++;
   }
 
-  int *witness_iter = get_witness_start(current_line);
-  int *witness_end = get_witness_end(current_line);
-  int pivot = witness_iter[0];
-  witness_iter++; // Skip the pivot literal
-
+  // Check the SR property on only the clauses reduced by the witness
   bmask_clear(&bmask);
-  collect_reduced_clauses(NEGATE_LIT(pivot));
-
-  int seen_pivot_divider = 0;
-  for (; witness_iter < witness_end; witness_iter++) {
-    int lit = *witness_iter;
-    if (lit == WITNESS_TERM) break;
-    int neg_lit = NEGATE_LIT(lit);
-
-    if (!seen_pivot_divider) {
-      if (lit == pivot) {
-        seen_pivot_divider = 1;
-      } else {
-        collect_reduced_clauses(neg_lit);
-      }
-    } else {
-      witness_iter++;
-      collect_reduced_clauses(lit);
-      collect_reduced_clauses(neg_lit);
-    }
-  }
-
+  collect_clauses_reduced_by_witness();
   bmask_map_over_set_bits(&bmask, check_reduced_clause_wrapper);
 
   /*
